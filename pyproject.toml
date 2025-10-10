@@ -1,0 +1,77 @@
+[project]
+name = "cc-content-classification"
+version = "0.0.0"
+description = "Cc Content Classification"
+authors = [{name = "evans", email = "placeholder@email.com"}]
+readme = "README.md"
+requires-python = ">=3.12"
+classifiers = [
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.12",
+]
+dependencies = [
+    "typer>=0.12.0",
+    "cloudpathlib[azure]>=0.22.0",
+    "jsonlines>=4.0.0",
+    "matplotlib>=3.10.7",
+    "openpyxl>=3.1.5",
+    "pandas>=2.3.3",
+    "pymongo>=4.14.1",
+    "rapidfuzz>=3.14.1",
+    "tqdm>=4.67.1",
+    "bson>=0.5.10",
+]
+
+[project.urls]
+Repository = "https://github.com/cc-content-classification"
+
+[dependency-groups]
+dev = [
+    "ruff>=0.6.0",
+    "pre-commit>=3.6.0",
+    "pre-commit-hooks>=4.5.0",
+    "pytest>=8.0.0",
+    "pytest-cov>=4.0.0",
+    "myst-parser>=2.0.0",
+    "pytest-mock>=3.12.0",
+    "tox>=4.0.0",
+    "tox-uv>=1.0.0",
+    "ipykernel>=6.30.1",
+]
+
+
+[project.scripts]
+cc-content-classification = "cc_content_classification.cmd:main"
+
+[tool.coverage.paths]
+source = ["src", "*/site-packages"]
+tests = ["tests", "*/tests"]
+
+[tool.coverage.run]
+branch = true
+source = ["cc_content_classification", "tests"]
+
+[tool.coverage.report]
+show_missing = true
+fail_under = 80
+
+[tool.ruff]
+line-length = 88
+target-version = "py312"
+
+[tool.ruff.format]
+quote-style = "double"
+indent-style = "space"
+skip-magic-trailing-comma = false
+line-ending = "auto"
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "N", "UP"]
+ignore = []
+
+[tool.ruff.lint.per-file-ignores]
+"scripts/*" = ["F401"]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
