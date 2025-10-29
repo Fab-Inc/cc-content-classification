@@ -1,19 +1,19 @@
 # %%
-import copy
 import json
 import os
 import random
 import re
-from collections import deque
 from pathlib import Path
 
-import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
 from cloudpathlib import AzureBlobClient, CloudPath
 from rapidfuzz import fuzz
 
-data_path = Path("../data").resolve()
+HERE = Path(__file__).resolve().parent
+data_path = HERE.parent / "data/databases"
+
+
 client = AzureBlobClient(
     "https://fabcontentcurationextsa.blob.core.windows.net",
     credential=os.getenv("AZURE_STORAGE_KEY"),
@@ -22,28 +22,17 @@ client = AzureBlobClient(
 container = CloudPath("az://geeky-content/", client=client)
 
 # %%
-for file in container.iterdir():
-    print(file)
-
-# %%
-# load json file
-with open(data_path / "final_output_.json", encoding="utf-8") as f:
-    data = json.load(f)
-
-resource_urls = list(data.keys())
-
-# %%
-copy_data = copy.deepcopy(data)
+## save a list of all the jsonl files
+collection_files = list(data_path.glob("*.jsonl"))
 
 # %%
 base_str = "lesson plan"
 test_str = "Lesson Plans"
-ratio_threshold = 90
+ratio_threshold = 95
 
 # %%
 # Pre-bind for speed
 partial_ratio = fuzz.partial_ratio
-isna = pd.isna
 
 
 def clean_path(path: str) -> str:
@@ -51,98 +40,138 @@ def clean_path(path: str) -> str:
     return re.sub(r"\[\d+\]", "", path)
 
 
-# %%
-verify_class = {}
-verify_class["Unclassed"] = {}
-for base_str in ["lesson plan", "textbooks", "storybooks"]:
-    results = []  # [(resource, _id, path, value, ratio)]
-    verify_class[base_str] = {}
-    for resource in resource_urls:
-        resource_dict = copy_data.get(resource, {})
+def get_storage_url(content):
+    ## find the resource url that will be used to download the resource and
+    # compare against the classification
+    # sometimes "storageResourceFileFailed = False" but there isn't any
+    # storageResourceFile
+    if "storageResourceFileFailed" in content and content["storageResourceFileFailed"]:
+        url = None
 
-        # Skip if missing "contents"
-        if "contents" not in resource_dict:
-            continue
-
-        contents = resource_dict["contents"]
-        if not isinstance(contents, list):
-            continue
-
-        for content in contents:
-            _id = content.get("_id")[next(iter(content.get("_id")))]
-
-            if (
-                "storageResourceFileFailed" in content
-                and content["storageResourceFileFailed"]
-            ):
+    ## the way "storageResourceFile" has been stored is not consistent
+    # across the resources: most store it as just a string but others
+    # have it as a list
+    elif "storageResourceFile" in content:
+        url_dict = content["storageResourceFile"]
+        if isinstance(url_dict, list):
+            # a list could have None and list of dictionaries:
+            # target is to get the dict["url"] in each list item
+            # so filter out None because that would fail at this stage
+            url_dict = [v for v in url_dict if v]
+            url = [dd["url"] for dd in url_dict]
+        else:
+            if "url" in url_dict:
+                url = url_dict["url"]
+            else:
                 url = None
 
-            elif "storageResourceFile" in content:
-                url_dict = content["storageResourceFile"]
-                if isinstance(url_dict, list):
-                    url_dict = [v for v in url_dict if v and v is not None]
-                    url = [dd["url"] for dd in url_dict]
-                else:
-                    if "url" in url_dict:
-                        url = url_dict["url"]
-                    else:
-                        url = None
+    ## sometimes the downloaded content path can be elsewhere
+    ## not "storageResourceFile", the other alternative could
+    ## be resources[index]["resourceUrl"]
+    else:
+        if "resources" in content:
+            url = [
+                entry["resourceUrl"]
+                for resource in content["resources"]
+                for entry in resource["content"]
+            ]
+        else:
+            url = None
 
-            else:
-                if "resource" in content:
-                    url = [
-                        entry["resourceUrl"]
-                        for resource in content["resources"]
-                        for entry in resource["content"]
-                    ]
-                else:
-                    url = None
+    return url
 
-            # Use a stack for fast, non-recursive traversal
-            stack = deque([(content, "")])  # (current_obj, current_path)
 
-            while stack:
-                cur_obj, cur_path = stack.pop()
+def unpack_dict_and_match(key, cur_obj):
+    if isinstance(cur_obj, dict):
+        for k, v in cur_obj.items():
+            unpack_dict_and_match(k, v)
 
-                if isinstance(cur_obj, dict):
-                    for k, v in cur_obj.items():
-                        new_path = f"{cur_path}.{k}" if cur_path else k
-                        stack.append((v, new_path))
+    elif isinstance(cur_obj, list):
+        # Do not include index in path
+        for item in cur_obj:
+            unpack_dict_and_match(key, item)  # retain parent path only
 
-                elif isinstance(cur_obj, list):
-                    # Do not include index in path
-                    for item in cur_obj:
-                        stack.append((item, cur_path))  # retain parent path only
+    else:
+        # Terminal value (str, int, None/NaN)
+        val = cur_obj
 
-                else:
-                    # Terminal value (str, int, None/NaN)
-                    val = cur_obj
-                    clean_cur_path = clean_path(cur_path)
+        if val is None or (isinstance(val, float) and np.isnan(val)):
+            ratio = 0
+        elif isinstance(val, str):
+            ratio = partial_ratio(base_str, val.lower())
+        elif isinstance(val, int):
+            ratio = 0  # we cannot directly compare a str and int data types
+        else:
+            ratio = 0  # skip other types (e.g., bool, float, etc.)
 
-                    if val is None or (isinstance(val, float) and np.isnan(val)):
-                        ratio = 0
-                    elif isinstance(val, str):
-                        ratio = partial_ratio(base_str, val.lower())
-                    elif isinstance(val, int):
-                        ratio = partial_ratio(base_str, str(val))
-                    else:
-                        continue  # skip other types (e.g., bool, float, etc.)
+        return ratio
 
-                    results.append((resource, _id, clean_cur_path, val, ratio))
-                    if ratio > 95:
-                        if "content_category" in content:
-                            if (
-                                "duplicate" in content
-                                and base_str not in content["duplicate"]
-                            ):
-                                content["duplicate"] += "," + base_str
-                            else:
-                                content["duplicate"] = base_str
+
+# %%
+## this will be used to verify the classifications:
+## finding which ones were not classified, which ones were classified
+## more than once, etc.
+verify_class = {}
+verify_class["Unclassed"] = {}  ## create this and add all objects by default
+
+## save all content into a single dict for easy verification:
+## when determining which objects have been classified and which ones have not
+all_content_dict = {}
+
+
+def get_all_content(contents, collection):
+    all_content_dict[collection] = contents
+    for content in contents:
+        _id = next(iter(content.get("_id", {None: None}).values()))
+        verify_class["Unclassed"][_id] = content
+
+
+for collection in collection_files:
+    with open(collection, encoding="utf-8") as file:
+        resource_content = json.load(file)
+    get_all_content(resource_content, collection.name)
+
+# %%
+for base_str in ["lesson plan", "textbooks", "storybooks"]:
+    verify_class[base_str] = {}
+    for collection in collection_files:
+        resource_content = all_content_dict[collection.name]
+
+        for content in resource_content:
+            _id = next(iter(content.get("_id", {None: None}).values()))
+
+            ## a valid content dict has _id
+            ## and if it doesn't have, i.e. _id=None
+            ## then we skip this and go to the next valid
+            if _id is None:
+                continue
+
+            url = get_storage_url(content)
+
+            for key, val in content.items():
+                ratio = unpack_dict_and_match(key, val)
+
+                if ratio and ratio > 95:
+                    if "content_category" in content:
+                        if (
+                            "duplicate" in content
+                            and base_str not in content["duplicate"]
+                        ):
+                            content["duplicate"].append(base_str)
                         else:
-                            content["content_category"] = base_str
-                            # url = content["storageResourceFile"]["url"]
-                            # r_id = content["_id"]["$oid"]
-                            verify_class[base_str].update({_id: url})
+                            content["duplicate"] = [base_str]
+                        verify_class[base_str].update({_id: url})
+                    else:
+                        content["content_category"] = base_str
+                        # url = content["storageResourceFile"]["url"]
+                        # r_id = content["_id"]["$oid"]
+                        verify_class[base_str].update({_id: url})
+                    ## pop it from verify["unclassed"] and break the loop as we now have
+                    # a match and move to the next content dict
+                    if _id in verify_class["Unclassed"]:
+                        ## when a duplicate is detected there is nothing to pop
+                        verify_class["Unclassed"].pop(_id)
+                    break
 
 
 # %%
