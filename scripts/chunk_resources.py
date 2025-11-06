@@ -45,6 +45,7 @@ OUTPUT_COLUMNS = ["id", "category", "match", "resource_path"]
 # UTILITY FUNCTIONS
 # ============================================================================
 
+
 def get_file_size(file_path: Path) -> int:
     """Get file size in bytes. Returns 0 if file doesn't exist."""
     try:
@@ -53,7 +54,7 @@ def get_file_size(file_path: Path) -> int:
         return 0
 
 
-def is_valid_pdf(file_path: Path, max_size_bytes: int) -> Tuple[bool, str]:
+def is_valid_pdf(file_path: Path, max_size_bytes: int) -> tuple[bool, str]:
     """
     Check if file is a valid PDF within size limits.
 
@@ -85,9 +86,7 @@ def format_size(size_bytes: int) -> str:
     return f"{size_bytes:.2f} TB"
 
 
-def chunk_files_by_size(
-    files: List[Dict], max_chunk_size: int
-) -> List[List[Dict]]:
+def chunk_files_by_size(files: list[dict], max_chunk_size: int) -> list[list[dict]]:
     """
     Group files into chunks using First-Fit Decreasing algorithm.
 
@@ -124,7 +123,8 @@ def chunk_files_by_size(
 # MAIN PROCESSING
 # ============================================================================
 
-def load_and_filter_data(csv_path: Path) -> Tuple[pd.DataFrame, Dict]:
+
+def load_and_filter_data(csv_path: Path) -> tuple[pd.DataFrame, dict]:
     """
     Load CSV and filter for valid PDFs within size limits.
 
@@ -143,9 +143,7 @@ def load_and_filter_data(csv_path: Path) -> Tuple[pd.DataFrame, Dict]:
 
     # Convert relative paths to absolute
     script_dir = csv_path.parent
-    df["file_path_abs"] = df["file_path"].apply(
-        lambda x: (script_dir / x).resolve()
-    )
+    df["file_path_abs"] = df["file_path"].apply(lambda x: (script_dir / x).resolve())
 
     # Track exclusions
     exclusions = defaultdict(list)
@@ -158,40 +156,44 @@ def load_and_filter_data(csv_path: Path) -> Tuple[pd.DataFrame, Dict]:
 
         if is_valid:
             size = get_file_size(file_path)
-            valid_rows.append({
-                "id": row["id"],
-                "category": row["category"],
-                "match": row["match"],
-                "file_path": file_path,
-                "size": size,
-                "original_index": idx,
-            })
+            valid_rows.append(
+                {
+                    "id": row["id"],
+                    "category": row["category"],
+                    "match": row["match"],
+                    "file_path": file_path,
+                    "size": size,
+                    "original_index": idx,
+                }
+            )
         else:
-            exclusions[reason].append({
-                "id": row["id"],
-                "category": row["category"],
-                "file_path": str(file_path),
-                "reason": reason,
-            })
+            exclusions[reason].append(
+                {
+                    "id": row["id"],
+                    "category": row["category"],
+                    "file_path": str(file_path),
+                    "reason": reason,
+                }
+            )
 
     # Create filtered dataframe
     filtered_df = pd.DataFrame(valid_rows)
 
     # Print exclusion summary
-    print("\n" + "="*70)
+    print("\n" + "=" * 70)
     print("EXCLUSION SUMMARY")
-    print("="*70)
+    print("=" * 70)
     total_excluded = sum(len(items) for items in exclusions.values())
     print(f"Total excluded: {total_excluded}")
     for reason, items in sorted(exclusions.items()):
         print(f"  - {reason}: {len(items)}")
     print(f"Valid PDFs to process: {len(filtered_df)}")
-    print("="*70 + "\n")
+    print("=" * 70 + "\n")
 
     return filtered_df, dict(exclusions)
 
 
-def create_chunks_by_category(df: pd.DataFrame) -> Dict[str, List[List[Dict]]]:
+def create_chunks_by_category(df: pd.DataFrame) -> dict[str, list[list[dict]]]:
     """
     Group files by category and then chunk by size.
 
@@ -222,18 +224,18 @@ def create_chunks_by_category(df: pd.DataFrame) -> Dict[str, List[List[Dict]]]:
 
 
 def create_folder_structure_and_copy_files(
-    chunks_by_category: Dict[str, List[List[Dict]]],
+    chunks_by_category: dict[str, list[list[dict]]],
     output_base: Path,
-) -> Dict:
+) -> dict:
     """
     Create folder structure and copy files to chunks.
 
     Returns:
         Summary statistics
     """
-    print("\n" + "="*70)
+    print("\n" + "=" * 70)
     print("CREATING FOLDER STRUCTURE AND COPYING FILES")
-    print("="*70 + "\n")
+    print("=" * 70 + "\n")
 
     # Create base output directory
     output_base.mkdir(parents=True, exist_ok=True)
@@ -263,7 +265,7 @@ def create_folder_structure_and_copy_files(
             metadata_rows = []
 
             # Copy files
-            for file_info in tqdm(chunk, desc=f"    Copying", leave=False):
+            for file_info in tqdm(chunk, desc="    Copying", leave=False):
                 src_path = file_info["file_path"]
                 dst_path = chunk_folder / src_path.name
 
@@ -271,12 +273,14 @@ def create_folder_structure_and_copy_files(
                 shutil.copy2(src_path, dst_path)
 
                 # Add to metadata (with just filename for resource_path)
-                metadata_rows.append({
-                    "id": file_info["id"],
-                    "category": file_info["category"],
-                    "match": file_info["match"],
-                    "resource_path": src_path.name,  # Just filename
-                })
+                metadata_rows.append(
+                    {
+                        "id": file_info["id"],
+                        "category": file_info["category"],
+                        "match": file_info["match"],
+                        "resource_path": src_path.name,  # Just filename
+                    }
+                )
 
                 summary["total_files_copied"] += 1
 
@@ -287,14 +291,16 @@ def create_folder_structure_and_copy_files(
 
             # Track chunk details
             chunk_size = sum(f["size"] for f in chunk)
-            summary["chunk_details"].append({
-                "category": category,
-                "chunk_id": chunk_idx,
-                "num_files": len(chunk),
-                "total_size_bytes": chunk_size,
-                "total_size_mb": chunk_size / (1024 * 1024),
-                "folder_path": str(chunk_folder),
-            })
+            summary["chunk_details"].append(
+                {
+                    "category": category,
+                    "chunk_id": chunk_idx,
+                    "num_files": len(chunk),
+                    "total_size_bytes": chunk_size,
+                    "total_size_mb": chunk_size / (1024 * 1024),
+                    "folder_path": str(chunk_folder),
+                }
+            )
 
             summary["total_chunks"] += 1
 
@@ -302,8 +308,8 @@ def create_folder_structure_and_copy_files(
 
 
 def save_summary_report(
-    summary: Dict,
-    exclusions: Dict,
+    summary: dict,
+    exclusions: dict,
     output_path: Path,
 ):
     """Save detailed summary report to JSON."""
@@ -317,9 +323,7 @@ def save_summary_report(
         "processing_summary": summary,
         "exclusions": {
             "total_excluded": sum(len(items) for items in exclusions.values()),
-            "breakdown": {
-                reason: len(items) for reason, items in exclusions.items()
-            },
+            "breakdown": {reason: len(items) for reason, items in exclusions.items()},
             "details": exclusions,
         },
     }
@@ -332,13 +336,13 @@ def save_summary_report(
 
 def main():
     """Main execution function."""
-    print("="*70)
+    print("=" * 70)
     print("PDF RESOURCE CHUNKING AND ORGANIZATION")
-    print("="*70)
+    print("=" * 70)
     print(f"Max file size: {MAX_FILE_SIZE_MB} MB")
     print(f"Max chunk size: {MAX_CHUNK_SIZE_MB} MB")
     print(f"Output directory: {OUTPUT_BASE_DIR}")
-    print("="*70 + "\n")
+    print("=" * 70 + "\n")
 
     # Get paths
     script_dir = Path(__file__).parent
@@ -366,14 +370,14 @@ def main():
     save_summary_report(summary, exclusions, summary_path)
 
     # Final summary
-    print("\n" + "="*70)
+    print("\n" + "=" * 70)
     print("PROCESSING COMPLETE")
-    print("="*70)
+    print("=" * 70)
     print(f"Total categories: {summary['total_categories']}")
     print(f"Total chunks created: {summary['total_chunks']}")
     print(f"Total files copied: {summary['total_files_copied']}")
     print(f"Total files excluded: {sum(len(items) for items in exclusions.values())}")
-    print("="*70)
+    print("=" * 70)
 
 
 if __name__ == "__main__":

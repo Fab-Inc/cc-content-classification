@@ -5,12 +5,12 @@ import random
 import re
 from pathlib import Path
 
+import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
+import seaborn as sns
 from cloudpathlib import AzureBlobClient, CloudPath
 from rapidfuzz.fuzz import partial_ratio, partial_token_set_ratio, token_set_ratio
-import seaborn as sns
-import matplotlib.pyplot as plt
 
 
 def clean_path(path: str) -> str:
@@ -59,32 +59,34 @@ def get_storage_url(content):
     return url
 
 
-def unpack_dict_and_match(cur_obj, base_str, ratio_threshold=95, match_func = token_set_ratio) -> tuple[int, str | None]:
+def unpack_dict_and_match(
+    cur_obj, base_str, ratio_threshold=95, match_func=token_set_ratio
+) -> tuple[int, str | None]:
     """Recursively search for first string value matching base_str."""
     if isinstance(cur_obj, dict):
         for v in cur_obj.values():
             ratio, obj = unpack_dict_and_match(v, base_str, ratio_threshold)
             if ratio > ratio_threshold:
                 return ratio, obj
-    
+
     elif isinstance(cur_obj, list):
         for item in cur_obj:
             ratio, obj = unpack_dict_and_match(item, base_str, ratio_threshold)
             if ratio > ratio_threshold:
                 return ratio, obj
-    
+
     else:  # Terminal value
         if isinstance(cur_obj, str):
             return match_func(base_str, cur_obj.lower()), cur_obj
         else:
             return 0, None
-    
+
     return 0, None
 
 
-
-
-def download_resource(url: str, resource_folder: Path, client: AzureBlobClient, skip_existing: bool = True):
+def download_resource(
+    url: str, resource_folder: Path, client: AzureBlobClient, skip_existing: bool = True
+):
     full_path = url.split(".net/")[1]
     cloud_path = CloudPath(
         f"az://{full_path}",
@@ -95,15 +97,13 @@ def download_resource(url: str, resource_folder: Path, client: AzureBlobClient, 
         cloud_path.download_to(resource_path)
 
 
-
 # %%
 
 data_path = Path("../data/databases")
 
 
 client = AzureBlobClient(
-    "https://fabcontentcurationextsa.blob.core.windows.net",
-    credential="FILL IN"
+    "https://fabcontentcurationextsa.blob.core.windows.net", credential="FILL IN"
 )
 
 container = CloudPath("az://geeky-content/", client=client)
@@ -135,7 +135,6 @@ for collection in collection_files:
         verify_class["Unclassed"][_id] = content
 
 
-
 flat_content_dict = {}
 
 for base_str in base_str_list:
@@ -156,11 +155,8 @@ for base_str in base_str_list:
             ratio, obj = unpack_dict_and_match(content, base_str)
             if ratio > 95:
                 if "content_category" in content:
-                    if (
-                        "duplicate" in content
-                        and base_str not in content["duplicate"]
-                        ):
-                         content["duplicate"].append(base_str)
+                    if "duplicate" in content and base_str not in content["duplicate"]:
+                        content["duplicate"].append(base_str)
                     else:
                         content["duplicate"] = [base_str]
                     verify_class[base_str].update({_id: (url, obj)})
@@ -174,8 +170,6 @@ for base_str in base_str_list:
                 if _id in verify_class["Unclassed"]:
                     ## when a duplicate is detected there is nothing to pop
                     verify_class["Unclassed"].pop(_id)
-
-
 
 
 # %%
@@ -213,25 +207,35 @@ resource_df = pd.DataFrame(resource_list)
 for category in base_str_list:
     unique_ids = resource_df.query(f"category == '{category}'")["id"].unique()
     have_urls = sum(~urls_df[urls_df["id"].isin(unique_ids)]["url"].isna())
-    print(f"For {category} found {len(unique_ids)} where {have_urls} have URLs {100*have_urls/len(unique_ids):.0f}%")
+    print(
+        f"For {category} found {len(unique_ids)} where {have_urls} have URLs {100 * have_urls / len(unique_ids):.0f}%"
+    )
 
 # %%
 # how many are duplicates
 for category in base_str_list:
     unique_ids = resource_df.query(f"category == '{category}'")["id"].unique()
-    duplicate = sum(np.isin(unique_ids, resource_df.query(f"category != '{category}'")["id"]))
-    print(f"For {category} found {len(unique_ids)} where {duplicate} are duplicates {100*duplicate/len(unique_ids):.0f}%")
+    duplicate = sum(
+        np.isin(unique_ids, resource_df.query(f"category != '{category}'")["id"])
+    )
+    print(
+        f"For {category} found {len(unique_ids)} where {duplicate} are duplicates {100 * duplicate / len(unique_ids):.0f}%"
+    )
 
 # %%
 resource_df = resource_df.assign(has_url=resource_df["id"].isin(urls_df["id"]))
 resource_df = resource_df.merge(
-(resource_df.groupby("id")["category"].nunique()>1).reset_index().rename(columns={"category": "is_duplicate"}), on="id")
+    (resource_df.groupby("id")["category"].nunique() > 1)
+    .reset_index()
+    .rename(columns={"category": "is_duplicate"}),
+    on="id",
+)
 
 # %%
-100*resource_df.groupby("category")["is_duplicate"].mean()
+100 * resource_df.groupby("category")["is_duplicate"].mean()
 
 # %%
-100*resource_df.groupby("category")["has_url"].mean()
+100 * resource_df.groupby("category")["has_url"].mean()
 
 # %%
 resource_df.groupby("category")["has_url"].sum()
@@ -240,39 +244,60 @@ resource_df.groupby("category")["has_url"].sum()
 resource_df = resource_df.assign(match_len=resource_df["match"].str.len())
 
 # %%
-# Currently we match plan to lesson plan or lesson to lesson plan and include that. 
-# We also have much fewer storybook matches than before. 
-# To do use story instead of storybook for matching.  
+# Currently we match plan to lesson plan or lesson to lesson plan and include that.
+# We also have much fewer storybook matches than before.
+# To do use story instead of storybook for matching.
 
 # %%
 cat = "textbook"
-print(resource_df.query(f"category == '{cat}' & has_url == True").sort_values("match_len").iloc[-5:, 1:])
-print(resource_df.query(f"category == '{cat}' & has_url == True").sort_values("match_len").iloc[:5, 1:])
+print(
+    resource_df.query(f"category == '{cat}' & has_url == True")
+    .sort_values("match_len")
+    .iloc[-5:, 1:]
+)
+print(
+    resource_df.query(f"category == '{cat}' & has_url == True")
+    .sort_values("match_len")
+    .iloc[:5, 1:]
+)
 
 # %%
 # do IDs that have an url differ in match_len?
 
-mean_len_cat = resource_df.groupby(["category", "has_url"])["match_len"].mean().reset_index()
+mean_len_cat = (
+    resource_df.groupby(["category", "has_url"])["match_len"].mean().reset_index()
+)
 
 
 # %%
 sns.catplot(data=mean_len_cat, x="match_len", y="category", hue="has_url", kind="bar")
 
 # %%
-resource_df.query("category == 'textbook' & has_url == True").sort_values("match_len").iloc[-10:]
+resource_df.query("category == 'textbook' & has_url == True").sort_values(
+    "match_len"
+).iloc[-10:]
 
 # %%
 # check number of URLs per ID
-id_n_urls = urls_df.groupby("id")["url"].nunique().reset_index().rename(columns={"url": "url_count"})
-100*(id_n_urls["url_count"]>1).mean()
+id_n_urls = (
+    urls_df.groupby("id")["url"]
+    .nunique()
+    .reset_index()
+    .rename(columns={"url": "url_count"})
+)
+100 * (id_n_urls["url_count"] > 1).mean()
 
 # just 2% have >1 pdf, ignore for now
 
 # %%
 samples = 20
 
-subset_df = resource_df[resource_df["id"].isin(id_n_urls.query("url_count == 1")["id"])].query("has_url == True")
-subset_df = pd.concat([sub.sample(samples) for _, sub in subset_df.groupby("category")], ignore_index=True)
+subset_df = resource_df[
+    resource_df["id"].isin(id_n_urls.query("url_count == 1")["id"])
+].query("has_url == True")
+subset_df = pd.concat(
+    [sub.sample(samples) for _, sub in subset_df.groupby("category")], ignore_index=True
+)
 subset_df
 
 # %%
@@ -292,7 +317,9 @@ subset_df = subset_df.assign(resource_path=downloaded_resources_paths)
 subset_df[subset_df["resource_path"].str.endswith("pdf")].to_csv("example_csv.csv")
 
 # %%
-subset_df[subset_df["resource_path"].str.endswith("pdf")].sample(5).to_csv("example_small_csv.csv")
+subset_df[subset_df["resource_path"].str.endswith("pdf")].sample(5).to_csv(
+    "example_small_csv.csv"
+)
 
 # %%
 if urls:
@@ -301,7 +328,9 @@ if urls:
             download_resource(url, resource_folder, client)
 
 # %%
-resource_with_single_url = resource_df[resource_df["id"].isin(id_n_urls.query("url_count == 1")["id"])].query("has_url == True")
+resource_with_single_url = resource_df[
+    resource_df["id"].isin(id_n_urls.query("url_count == 1")["id"])
+].query("has_url == True")
 resource_with_single_url = resource_with_single_url.merge(urls_df, on="id")
 
 # %%
@@ -316,7 +345,8 @@ for url in tqdm.tqdm(resource_with_single_url["url"]):
 
 # %%
 resource_with_single_url = resource_with_single_url.assign(
-    file_path=downloaded_resources_paths)
+    file_path=downloaded_resources_paths
+)
 resource_with_single_url.head()
 
 # %%
@@ -330,17 +360,23 @@ resource_with_single_url.to_csv("resource_single_url.csv")
 problematic_chunks = []
 
 for category in ["lesson_plan", "storybook", "textbook"]:
-    cat_path = Path(f"../data/resources/{category}") 
+    cat_path = Path(f"../data/resources/{category}")
     for chunk_path in cat_path.glob("chunk_*"):
         meta_data_path = chunk_path / "metadata.csv"
         meta_data = pd.read_csv(meta_data_path)
         chunk_pdfs = list(chunk_path.glob("*pdf"))
         duplicate_resources = len(chunk_pdfs) < meta_data.shape[0]
-        resources_missing = np.logical_not(meta_data["resource_path"].isin([c.name for c in chunk_pdfs])).any()
+        resources_missing = np.logical_not(
+            meta_data["resource_path"].isin([c.name for c in chunk_pdfs])
+        ).any()
         if duplicate_resources or resources_missing:
             problematic_chunks.append(
-                {"chunk_path": chunk_path, "duplicates": duplicate_resources, "missing_resources": resources_missing})
-
+                {
+                    "chunk_path": chunk_path,
+                    "duplicates": duplicate_resources,
+                    "missing_resources": resources_missing,
+                }
+            )
 
 
 # %%
@@ -384,6 +420,3 @@ for resource_type in test_group:
             download_resource(url, resource_folder)
 
 # %%
-
-
-
