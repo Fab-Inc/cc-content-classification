@@ -1,0 +1,952 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>PDF Annotation Tool</title>
+    <style>
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+        }
+
+        body {
+            font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Oxygen, Ubuntu, Cantarell, sans-serif;
+            background: #f5f5f5;
+            color: #333;
+            line-height: 1.6;
+        }
+
+        .container {
+            max-width: 1200px;
+            margin: 0 auto;
+            padding: 20px;
+        }
+
+        header {
+            background: white;
+            padding: 20px;
+            border-radius: 8px;
+            box-shadow: 0 2px 4px rgba(0,0,0,0.1);
+            margin-bottom: 20px;
+        }
+
+        h1 {
+            font-size: 24px;
+            margin-bottom: 10px;
+        }
+
+        .progress {
+            color: #666;
+            font-size: 14px;
+        }
+
+        .upload-section {
+            background: white;
+            padding: 30px;
+            border-radius: 8px;
+            box-shadow: 0 2px 4px rgba(0,0,0,0.1);
+            margin-bottom: 20px;
+        }
+
+        .upload-group {
+            margin-bottom: 20px;
+        }
+
+        .upload-group label {
+            display: block;
+            font-weight: 600;
+            margin-bottom: 8px;
+        }
+
+        .upload-group input[type="file"] {
+            display: block;
+            width: 100%;
+            padding: 10px;
+            border: 2px dashed #ccc;
+            border-radius: 4px;
+            cursor: pointer;
+        }
+
+        .upload-group input[type="file"]:hover {
+            border-color: #4CAF50;
+        }
+
+        .btn {
+            background: #4CAF50;
+            color: white;
+            padding: 12px 24px;
+            border: none;
+            border-radius: 4px;
+            cursor: pointer;
+            font-size: 16px;
+            font-weight: 600;
+            transition: background 0.3s;
+        }
+
+        .btn:hover {
+            background: #45a049;
+        }
+
+        .btn:disabled {
+            background: #ccc;
+            cursor: not-allowed;
+        }
+
+        .btn-secondary {
+            background: #2196F3;
+        }
+
+        .btn-secondary:hover {
+            background: #0b7dda;
+        }
+
+        #annotationSection {
+            display: none;
+        }
+
+        .item-info {
+            background: white;
+            padding: 15px 20px;
+            border-radius: 8px;
+            box-shadow: 0 2px 4px rgba(0,0,0,0.1);
+            margin-bottom: 20px;
+        }
+
+        .item-info-grid {
+            display: grid;
+            grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+            gap: 10px;
+        }
+
+        .info-item {
+            font-size: 14px;
+        }
+
+        .info-label {
+            font-weight: 600;
+            color: #666;
+        }
+
+        .info-value {
+            color: #333;
+        }
+
+        .category-badge {
+            display: inline-block;
+            padding: 4px 12px;
+            background: #e3f2fd;
+            color: #1976d2;
+            border-radius: 4px;
+            font-weight: 600;
+        }
+
+        .status-badge {
+            display: inline-block;
+            padding: 4px 12px;
+            border-radius: 4px;
+            font-weight: 600;
+        }
+
+        .status-correct {
+            background: #c8e6c9;
+            color: #2e7d32;
+        }
+
+        .status-incorrect {
+            background: #ffcdd2;
+            color: #c62828;
+        }
+
+        .status-pending {
+            background: #fff3e0;
+            color: #e65100;
+        }
+
+        .pdf-viewer {
+            background: white;
+            padding: 20px;
+            border-radius: 8px;
+            box-shadow: 0 2px 4px rgba(0,0,0,0.1);
+            margin-bottom: 20px;
+        }
+
+        .pdf-canvas-container {
+            text-align: center;
+            margin-bottom: 15px;
+            background: #f5f5f5;
+            border-radius: 4px;
+            padding: 20px;
+            min-height: 600px;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+        }
+
+        #pdfCanvas {
+            border: 1px solid #ddd;
+            box-shadow: 0 2px 8px rgba(0,0,0,0.1);
+            max-width: 100%;
+        }
+
+        .pdf-controls {
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            gap: 15px;
+            flex-wrap: wrap;
+        }
+
+        .control-group {
+            display: flex;
+            align-items: center;
+            gap: 10px;
+        }
+
+        .control-btn {
+            padding: 8px 16px;
+            background: #f5f5f5;
+            border: 1px solid #ddd;
+            border-radius: 4px;
+            cursor: pointer;
+            font-size: 14px;
+            transition: all 0.3s;
+        }
+
+        .control-btn:hover:not(:disabled) {
+            background: #e0e0e0;
+        }
+
+        .control-btn:disabled {
+            opacity: 0.5;
+            cursor: not-allowed;
+        }
+
+        .page-info {
+            font-size: 14px;
+            color: #666;
+        }
+
+        .page-input {
+            width: 60px;
+            padding: 6px 8px;
+            border: 1px solid #ddd;
+            border-radius: 4px;
+            text-align: center;
+            font-size: 14px;
+        }
+
+        .page-input:focus {
+            outline: none;
+            border-color: #4CAF50;
+        }
+
+        .annotation-controls {
+            background: white;
+            padding: 20px;
+            border-radius: 8px;
+            box-shadow: 0 2px 4px rgba(0,0,0,0.1);
+            margin-bottom: 20px;
+        }
+
+        .button-group {
+            display: flex;
+            gap: 15px;
+            justify-content: center;
+            flex-wrap: wrap;
+            margin-bottom: 20px;
+        }
+
+        .btn-large {
+            padding: 15px 30px;
+            font-size: 16px;
+        }
+
+        .btn-correct {
+            background: #4CAF50;
+        }
+
+        .btn-correct:hover {
+            background: #45a049;
+        }
+
+        .btn-incorrect {
+            background: #f44336;
+        }
+
+        .btn-incorrect:hover {
+            background: #da190b;
+        }
+
+        .btn-nav {
+            background: #607d8b;
+        }
+
+        .btn-nav:hover {
+            background: #546e7a;
+        }
+
+        .export-section {
+            background: white;
+            padding: 20px;
+            border-radius: 8px;
+            box-shadow: 0 2px 4px rgba(0,0,0,0.1);
+            text-align: center;
+        }
+
+        .message {
+            padding: 12px 16px;
+            border-radius: 4px;
+            margin-bottom: 15px;
+        }
+
+        .message-error {
+            background: #ffebee;
+            color: #c62828;
+            border: 1px solid #ef5350;
+        }
+
+        .message-warning {
+            background: #fff3e0;
+            color: #e65100;
+            border: 1px solid #ff9800;
+        }
+
+        .message-info {
+            background: #e3f2fd;
+            color: #1976d2;
+            border: 1px solid #2196F3;
+        }
+
+        .loading {
+            text-align: center;
+            padding: 20px;
+            font-size: 14px;
+            color: #666;
+        }
+
+        .help-text {
+            font-size: 13px;
+            color: #666;
+            margin-top: 8px;
+        }
+
+        .keyboard-shortcuts {
+            font-size: 12px;
+            color: #999;
+            margin-top: 10px;
+        }
+
+        .keyboard-shortcuts kbd {
+            background: #f5f5f5;
+            border: 1px solid #ccc;
+            border-radius: 3px;
+            padding: 2px 6px;
+            font-family: monospace;
+        }
+
+        .comment-section {
+            margin-bottom: 12px;
+        }
+
+        .comment-section label {
+            display: block;
+            font-weight: 600;
+            margin-bottom: 8px;
+            color: #666;
+        }
+
+        .comment-section textarea {
+            width: 100%;
+            min-height: 60px;
+            padding: 10px;
+            border: 1px solid #ddd;
+            border-radius: 4px;
+            font-family: inherit;
+            font-size: 14px;
+            resize: vertical;
+        }
+
+        .comment-section textarea:focus {
+            outline: none;
+            border-color: #4CAF50;
+        }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <header>
+            <h1>PDF Annotation Tool</h1>
+            <div class="progress" id="progressText">Upload files to begin</div>
+        </header>
+
+        <div id="uploadSection" class="upload-section">
+            <div class="upload-group">
+                <label for="csvUpload">1. Upload CSV File</label>
+                <input type="file" id="csvUpload" accept=".csv" />
+                <p class="help-text">CSV must contain: id, category, resource_path columns</p>
+            </div>
+
+            <div class="upload-group">
+                <label for="pdfUpload">2. Upload PDF Files</label>
+                <input type="file" id="pdfUpload" accept=".pdf" multiple />
+                <p class="help-text">Select all PDF files referenced in the CSV</p>
+            </div>
+
+            <div id="uploadMessages"></div>
+
+            <button class="btn" id="startBtn" disabled>Start Annotation</button>
+
+            <div class="keyboard-shortcuts">
+                <strong>Keyboard Shortcuts:</strong>
+                <kbd>←</kbd>/<kbd>→</kbd> Navigate Items
+            </div>
+        </div>
+
+        <div id="annotationSection">
+            <div class="item-info">
+                <div class="item-info-grid">
+                    <div class="info-item">
+                        <span class="info-label">Item:</span>
+                        <span class="info-value" id="itemNumber">-</span>
+                    </div>
+                    <div class="info-item">
+                        <span class="info-label">ID:</span>
+                        <span class="info-value" id="itemId">-</span>
+                    </div>
+                    <div class="info-item">
+                        <span class="info-label">Category:</span>
+                        <span class="category-badge" id="itemCategory">-</span>
+                    </div>
+                    <div class="info-item">
+                        <span class="info-label">Status:</span>
+                        <span class="status-badge status-pending" id="itemStatus">Not annotated</span>
+                    </div>
+                </div>
+            </div>
+
+            <div class="pdf-viewer">
+                <div class="pdf-canvas-container">
+                    <canvas id="pdfCanvas"></canvas>
+                    <div id="pdfMessage" class="loading" style="display:none;"></div>
+                </div>
+
+                <div class="pdf-controls">
+                    <div class="control-group">
+                        <button class="control-btn" id="prevPageBtn">◄ Page</button>
+                        <span class="page-info" id="pageInfo">Page - of -</span>
+                        <button class="control-btn" id="nextPageBtn">Page ►</button>
+                    </div>
+                    <div class="control-group">
+                        <span class="page-info">Go to page:</span>
+                        <input type="number" class="page-input" id="pageInput" min="1" placeholder="1">
+                    </div>
+                    <div class="control-group">
+                        <button class="control-btn" id="zoomOutBtn">-</button>
+                        <span class="page-info" id="zoomInfo">100%</span>
+                        <button class="control-btn" id="zoomInBtn">+</button>
+                    </div>
+                </div>
+            </div>
+
+            <div class="annotation-controls">
+                <div class="button-group">
+                    <button class="btn btn-nav btn-large" id="prevItemBtn">◄ Previous Item</button>
+                    <button class="btn btn-correct btn-large" id="correctBtn">✓ Correct</button>
+                    <button class="btn btn-incorrect btn-large" id="incorrectBtn">✗ Incorrect</button>
+                    <button class="btn btn-nav btn-large" id="nextItemBtn">Next Item ►</button>
+                </div>
+                <div class="comment-section">
+                    <label for="languageInput">Language (optional):</label>
+                    <textarea id="languageInput" placeholder="e.g., English, Spanish, French..."></textarea>
+                </div>
+                <div class="comment-section">
+                    <label for="gradeInput">Grade (optional):</label>
+                    <textarea id="gradeInput" placeholder="e.g., K-2, 3-5, 6-8..."></textarea>
+                </div>
+                <div class="comment-section">
+                    <label for="studentTeacherInput">Student/Teacher (optional):</label>
+                    <textarea id="studentTeacherInput" placeholder="e.g., Student, Teacher, Both..."></textarea>
+                </div>
+                <div class="comment-section">
+                    <label for="subjectInput">Subject (optional):</label>
+                    <textarea id="subjectInput" placeholder="e.g., Math, Science, Reading..."></textarea>
+                </div>
+                <div class="comment-section">
+                    <label for="countryInput">Country (optional):</label>
+                    <textarea id="countryInput" placeholder="e.g., India, Kenya, USA..."></textarea>
+                </div>
+                <div class="comment-section">
+                    <label for="flnSuitabilityInput">FLN Suitability (optional):</label>
+                    <textarea id="flnSuitabilityInput" placeholder="Foundational Literacy and Numeracy suitability..."></textarea>
+                </div>
+                <div class="comment-section">
+                    <label for="commentInput">Comment (optional):</label>
+                    <textarea id="commentInput" placeholder="Add any notes or observations about this item..."></textarea>
+                </div>
+            </div>
+
+            <div class="export-section">
+                <button class="btn btn-secondary btn-large" id="downloadBtn">Download Annotated CSV</button>
+                <p class="help-text">Download CSV with annotations to save your work</p>
+            </div>
+        </div>
+    </div>
+
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/PapaParse/5.4.1/papaparse.min.js"></script>
+    <script>
+        // Set PDF.js worker
+        pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
+
+        // Application state
+        const state = {
+            csvData: [],
+            pdfFiles: new Map(),
+            annotations: {},
+            comments: {},
+            language: {},
+            grade: {},
+            studentTeacher: {},
+            subject: {},
+            country: {},
+            flnSuitability: {},
+            currentIndex: 0,
+            currentPage: 1,
+            currentZoom: 1.0,
+            pdfDoc: null,
+            totalPages: 0,
+            zoomLevels: [0.5, 0.75, 1.0, 1.25, 1.5, 2.0]
+        };
+
+        // DOM elements
+        const elements = {
+            csvUpload: document.getElementById('csvUpload'),
+            pdfUpload: document.getElementById('pdfUpload'),
+            startBtn: document.getElementById('startBtn'),
+            uploadSection: document.getElementById('uploadSection'),
+            annotationSection: document.getElementById('annotationSection'),
+            uploadMessages: document.getElementById('uploadMessages'),
+            progressText: document.getElementById('progressText'),
+            itemNumber: document.getElementById('itemNumber'),
+            itemId: document.getElementById('itemId'),
+            itemCategory: document.getElementById('itemCategory'),
+            itemStatus: document.getElementById('itemStatus'),
+            pdfCanvas: document.getElementById('pdfCanvas'),
+            pdfMessage: document.getElementById('pdfMessage'),
+            pageInfo: document.getElementById('pageInfo'),
+            pageInput: document.getElementById('pageInput'),
+            zoomInfo: document.getElementById('zoomInfo'),
+            prevPageBtn: document.getElementById('prevPageBtn'),
+            nextPageBtn: document.getElementById('nextPageBtn'),
+            zoomInBtn: document.getElementById('zoomInBtn'),
+            zoomOutBtn: document.getElementById('zoomOutBtn'),
+            prevItemBtn: document.getElementById('prevItemBtn'),
+            nextItemBtn: document.getElementById('nextItemBtn'),
+            correctBtn: document.getElementById('correctBtn'),
+            incorrectBtn: document.getElementById('incorrectBtn'),
+            languageInput: document.getElementById('languageInput'),
+            gradeInput: document.getElementById('gradeInput'),
+            studentTeacherInput: document.getElementById('studentTeacherInput'),
+            subjectInput: document.getElementById('subjectInput'),
+            countryInput: document.getElementById('countryInput'),
+            flnSuitabilityInput: document.getElementById('flnSuitabilityInput'),
+            commentInput: document.getElementById('commentInput'),
+            downloadBtn: document.getElementById('downloadBtn')
+        };
+
+        // Utility: Extract filename from path
+        function extractFilename(path) {
+            return path.split('/').pop().split('\\').pop();
+        }
+
+        // Utility: Show message
+        function showMessage(text, type = 'info') {
+            const messageDiv = document.createElement('div');
+            messageDiv.className = `message message-${type}`;
+            messageDiv.textContent = text;
+            elements.uploadMessages.appendChild(messageDiv);
+        }
+
+        // Utility: Clear messages
+        function clearMessages() {
+            elements.uploadMessages.innerHTML = '';
+        }
+
+        // Handle CSV upload
+        elements.csvUpload.addEventListener('change', async (e) => {
+            const file = e.target.files[0];
+            if (!file) return;
+
+            clearMessages();
+
+            Papa.parse(file, {
+                header: true,
+                skipEmptyLines: true,
+                complete: (results) => {
+                    if (!results.data || results.data.length === 0) {
+                        showMessage('CSV file is empty', 'error');
+                        return;
+                    }
+
+                    // Validate columns
+                    const firstRow = results.data[0];
+                    if (!firstRow.id || !firstRow.category || !firstRow.resource_path) {
+                        showMessage('CSV must contain id, category, and resource_path columns', 'error');
+                        return;
+                    }
+
+                    state.csvData = results.data;
+                    showMessage(`CSV loaded: ${state.csvData.length} items`, 'info');
+                    checkReadyToStart();
+                },
+                error: (error) => {
+                    showMessage(`Error parsing CSV: ${error.message}`, 'error');
+                }
+            });
+        });
+
+        // Handle PDF upload
+        elements.pdfUpload.addEventListener('change', (e) => {
+            const files = Array.from(e.target.files);
+            if (files.length === 0) return;
+
+            clearMessages();
+            state.pdfFiles.clear();
+
+            files.forEach(file => {
+                state.pdfFiles.set(file.name, file);
+            });
+
+            showMessage(`PDFs loaded: ${state.pdfFiles.size} files`, 'info');
+            checkReadyToStart();
+        });
+
+        // Check if ready to start
+        function checkReadyToStart() {
+            if (state.csvData.length > 0 && state.pdfFiles.size > 0) {
+                elements.startBtn.disabled = false;
+            }
+        }
+
+        // Start annotation
+        elements.startBtn.addEventListener('click', () => {
+            // Match PDFs to CSV
+            let matchedCount = 0;
+            let missingPdfs = [];
+
+            state.csvData.forEach(row => {
+                const filename = extractFilename(row.resource_path);
+                if (state.pdfFiles.has(filename)) {
+                    matchedCount++;
+                } else {
+                    missingPdfs.push(filename);
+                }
+            });
+
+            if (missingPdfs.length > 0) {
+                showMessage(`Warning: ${missingPdfs.length} PDFs not found. You can still annotate based on category.`, 'warning');
+            }
+
+            // Switch to annotation view
+            elements.uploadSection.style.display = 'none';
+            elements.annotationSection.style.display = 'block';
+
+            // Load first item
+            loadItem(0);
+        });
+
+        // Update progress
+        function updateProgress() {
+            const annotated = Object.keys(state.annotations).length;
+            const total = state.csvData.length;
+            const percentage = total > 0 ? ((annotated / total) * 100).toFixed(1) : 0;
+            elements.progressText.textContent = `Progress: ${annotated}/${total} annotated (${percentage}%)`;
+        }
+
+        // Save current fields
+        function saveCurrentComment() {
+            if (state.currentIndex >= 0 && state.currentIndex < state.csvData.length) {
+                const currentItem = state.csvData[state.currentIndex];
+
+                // Save all fields
+                const fields = [
+                    { input: elements.languageInput, stateKey: 'language' },
+                    { input: elements.gradeInput, stateKey: 'grade' },
+                    { input: elements.studentTeacherInput, stateKey: 'studentTeacher' },
+                    { input: elements.subjectInput, stateKey: 'subject' },
+                    { input: elements.countryInput, stateKey: 'country' },
+                    { input: elements.flnSuitabilityInput, stateKey: 'flnSuitability' },
+                    { input: elements.commentInput, stateKey: 'comments' }
+                ];
+
+                fields.forEach(field => {
+                    const value = field.input.value.trim();
+                    if (value) {
+                        state[field.stateKey][currentItem.id] = value;
+                    } else {
+                        delete state[field.stateKey][currentItem.id];
+                    }
+                });
+            }
+        }
+
+        // Load item
+        async function loadItem(index) {
+            if (index < 0 || index >= state.csvData.length) return;
+
+            // Save comment from previous item
+            saveCurrentComment();
+
+            state.currentIndex = index;
+            const item = state.csvData[index];
+
+            // Update item info
+            elements.itemNumber.textContent = `${index + 1} of ${state.csvData.length}`;
+            elements.itemId.textContent = item.id;
+            elements.itemCategory.textContent = item.category;
+
+            // Update status
+            const annotation = state.annotations[item.id];
+            if (annotation) {
+                elements.itemStatus.textContent = annotation === 'correct' ? '✓ Correct' : '✗ Incorrect';
+                elements.itemStatus.className = `status-badge ${annotation === 'correct' ? 'status-correct' : 'status-incorrect'}`;
+            } else {
+                elements.itemStatus.textContent = 'Not annotated';
+                elements.itemStatus.className = 'status-badge status-pending';
+            }
+
+            // Load all fields
+            elements.languageInput.value = state.language[item.id] || '';
+            elements.gradeInput.value = state.grade[item.id] || '';
+            elements.studentTeacherInput.value = state.studentTeacher[item.id] || '';
+            elements.subjectInput.value = state.subject[item.id] || '';
+            elements.countryInput.value = state.country[item.id] || '';
+            elements.flnSuitabilityInput.value = state.flnSuitability[item.id] || '';
+            elements.commentInput.value = state.comments[item.id] || '';
+
+            // Update navigation buttons
+            elements.prevItemBtn.disabled = index === 0;
+            elements.nextItemBtn.disabled = index === state.csvData.length - 1;
+
+            // Load PDF
+            const filename = extractFilename(item.resource_path);
+            const pdfFile = state.pdfFiles.get(filename);
+
+            if (pdfFile) {
+                await loadPDF(pdfFile);
+            } else {
+                showPDFMessage(`PDF not found: ${filename}`);
+            }
+
+            updateProgress();
+        }
+
+        // Load PDF
+        async function loadPDF(file) {
+            try {
+                showPDFMessage('Loading PDF...');
+                elements.pdfCanvas.style.display = 'none';
+
+                const arrayBuffer = await file.arrayBuffer();
+                const loadingTask = pdfjsLib.getDocument({ data: arrayBuffer });
+                state.pdfDoc = await loadingTask.promise;
+                state.totalPages = state.pdfDoc.numPages;
+                state.currentPage = 1;
+                state.currentZoom = 1.0;
+
+                await renderPage();
+
+                elements.pdfCanvas.style.display = 'block';
+                elements.pdfMessage.style.display = 'none';
+            } catch (error) {
+                showPDFMessage(`Error loading PDF: ${error.message}`);
+            }
+        }
+
+        // Render page
+        async function renderPage() {
+            if (!state.pdfDoc) return;
+
+            try {
+                const page = await state.pdfDoc.getPage(state.currentPage);
+                const viewport = page.getViewport({ scale: state.currentZoom });
+
+                const canvas = elements.pdfCanvas;
+                const context = canvas.getContext('2d');
+                canvas.height = viewport.height;
+                canvas.width = viewport.width;
+
+                const renderContext = {
+                    canvasContext: context,
+                    viewport: viewport
+                };
+
+                await page.render(renderContext).promise;
+
+                // Update controls
+                elements.pageInfo.textContent = `Page ${state.currentPage} of ${state.totalPages}`;
+                elements.pageInput.value = state.currentPage;
+                elements.pageInput.max = state.totalPages;
+                elements.zoomInfo.textContent = `${Math.round(state.currentZoom * 100)}%`;
+                elements.prevPageBtn.disabled = state.currentPage === 1;
+                elements.nextPageBtn.disabled = state.currentPage === state.totalPages;
+
+                const currentZoomIndex = state.zoomLevels.indexOf(state.currentZoom);
+                elements.zoomOutBtn.disabled = currentZoomIndex === 0;
+                elements.zoomInBtn.disabled = currentZoomIndex === state.zoomLevels.length - 1;
+            } catch (error) {
+                showPDFMessage(`Error rendering page: ${error.message}`);
+            }
+        }
+
+        // Show PDF message
+        function showPDFMessage(text) {
+            elements.pdfMessage.textContent = text;
+            elements.pdfMessage.style.display = 'block';
+            elements.pdfCanvas.style.display = 'none';
+        }
+
+        // Page navigation
+        elements.prevPageBtn.addEventListener('click', () => {
+            if (state.currentPage > 1) {
+                state.currentPage--;
+                renderPage();
+            }
+        });
+
+        elements.nextPageBtn.addEventListener('click', () => {
+            if (state.currentPage < state.totalPages) {
+                state.currentPage++;
+                renderPage();
+            }
+        });
+
+        // Page input handler
+        elements.pageInput.addEventListener('change', (e) => {
+            const pageNum = parseInt(e.target.value);
+            if (pageNum && pageNum >= 1 && pageNum <= state.totalPages) {
+                state.currentPage = pageNum;
+                renderPage();
+            } else {
+                // Reset to current page if invalid
+                elements.pageInput.value = state.currentPage;
+            }
+        });
+
+        elements.pageInput.addEventListener('keypress', (e) => {
+            if (e.key === 'Enter') {
+                e.target.blur(); // Trigger the change event
+            }
+        });
+
+        // Zoom controls
+        elements.zoomInBtn.addEventListener('click', () => {
+            const currentIndex = state.zoomLevels.indexOf(state.currentZoom);
+            if (currentIndex < state.zoomLevels.length - 1) {
+                state.currentZoom = state.zoomLevels[currentIndex + 1];
+                renderPage();
+            }
+        });
+
+        elements.zoomOutBtn.addEventListener('click', () => {
+            const currentIndex = state.zoomLevels.indexOf(state.currentZoom);
+            if (currentIndex > 0) {
+                state.currentZoom = state.zoomLevels[currentIndex - 1];
+                renderPage();
+            }
+        });
+
+        // Item navigation
+        elements.prevItemBtn.addEventListener('click', () => {
+            loadItem(state.currentIndex - 1);
+        });
+
+        elements.nextItemBtn.addEventListener('click', () => {
+            loadItem(state.currentIndex + 1);
+        });
+
+        // Annotation
+        elements.correctBtn.addEventListener('click', () => {
+            annotate('correct');
+        });
+
+        elements.incorrectBtn.addEventListener('click', () => {
+            annotate('incorrect');
+        });
+
+        function annotate(value) {
+            const item = state.csvData[state.currentIndex];
+            state.annotations[item.id] = value;
+
+            // Update status display
+            elements.itemStatus.textContent = value === 'correct' ? '✓ Correct' : '✗ Incorrect';
+            elements.itemStatus.className = `status-badge ${value === 'correct' ? 'status-correct' : 'status-incorrect'}`;
+
+            updateProgress();
+
+            // Auto-advance to next item if not at the end
+            if (state.currentIndex < state.csvData.length - 1) {
+                setTimeout(() => loadItem(state.currentIndex + 1), 300);
+            }
+        }
+
+        // Download CSV
+        elements.downloadBtn.addEventListener('click', () => {
+            // Save current comment before exporting
+            saveCurrentComment();
+
+            // Add annotation and all custom field columns to CSV data
+            const annotatedData = state.csvData.map(row => ({
+                ...row,
+                annotation: state.annotations[row.id] || '',
+                language: state.language[row.id] || '',
+                grade: state.grade[row.id] || '',
+                'student/teacher': state.studentTeacher[row.id] || '',
+                subject: state.subject[row.id] || '',
+                country: state.country[row.id] || '',
+                'FLN suitability': state.flnSuitability[row.id] || '',
+                comment: state.comments[row.id] || ''
+            }));
+
+            // Generate CSV
+            const csv = Papa.unparse(annotatedData);
+
+            // Trigger download
+            const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+            const link = document.createElement('a');
+            const url = URL.createObjectURL(blob);
+            link.setAttribute('href', url);
+            link.setAttribute('download', 'annotated_data.csv');
+            link.style.visibility = 'hidden';
+            document.body.appendChild(link);
+            link.click();
+            document.body.removeChild(link);
+        });
+
+        // Keyboard shortcuts
+        document.addEventListener('keydown', (e) => {
+            // Only handle shortcuts when annotation section is visible
+            if (elements.annotationSection.style.display !== 'block') return;
+
+            // Don't handle shortcuts if user is typing in any textarea field
+            if (e.target.tagName === 'TEXTAREA') return;
+
+            // Prevent default for item navigation keys only
+            if (['ArrowLeft', 'ArrowRight'].includes(e.key)) {
+                e.preventDefault();
+            }
+
+            switch(e.key) {
+                case 'ArrowLeft':
+                    if (state.currentIndex > 0) loadItem(state.currentIndex - 1);
+                    break;
+                case 'ArrowRight':
+                    if (state.currentIndex < state.csvData.length - 1) loadItem(state.currentIndex + 1);
+                    break;
+            }
+        });
+    </script>
+</body>
+</html>
