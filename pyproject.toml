@@ -46,7 +46,7 @@ dev = [
 
 
 [project.scripts]
-cc-content-classification = "cc_content_classification.cmd:main"
+cc-content-classification = "cc_content_classification.cmd:app"
 
 [tool.coverage.paths]
 source = ["src", "*/site-packages"]
