@@ -1,0 +1,274 @@
+"""Content processing functions for matching and classification."""
+
+import json
+import re
+from functools import reduce
+from pathlib import Path
+from urllib.parse import urlparse
+from zipfile import ZipFile
+
+from cloudpathlib import AzureBlobClient, CloudPath
+from rapidfuzz.fuzz import token_set_ratio
+
+
+def clean_path(path: str) -> str:
+    """Remove list indices like [0] from a path string."""
+    return re.sub(r"\[\d+\]", "", path)
+
+
+def get_storage_url(content):
+    """Extract storage URLs from content object.
+
+    Handles various storage URL formats in MongoDB objects:
+    - storageResourceFile as string, dict, or list
+    - resources array with resourceUrl fields
+    """
+    if "storageResourceFileFailed" in content and content["storageResourceFileFailed"]:
+        url = [None]
+
+    elif "storageResourceFile" in content:
+        url_dict = content["storageResourceFile"]
+        if isinstance(url_dict, list):
+            url_dict = [v for v in url_dict if v]
+            url = [dd["url"] for dd in url_dict]
+        else:
+            if "url" in url_dict:
+                url = [url_dict["url"]]
+            else:
+                url = [None]
+
+    else:
+        if "resources" in content:
+            url = [
+                entry["resourceUrl"]
+                for resource in content["resources"]
+                for entry in resource["content"]
+            ]
+        else:
+            url = [None]
+
+    return url
+
+
+def unpack_dict_and_match(
+    cur_obj, base_str, ratio_threshold=95, match_func=token_set_ratio
+) -> tuple[int, str | None]:
+    """Recursively search for first string value matching base_str.
+
+    Args:
+        cur_obj: The object to search (dict, list, or scalar)
+        base_str: The string to match against
+        ratio_threshold: Minimum fuzzy match score (0-100)
+        match_func: Function to use for fuzzy matching
+
+    Returns:
+        Tuple of (match_ratio, matched_string)
+    """
+    if isinstance(cur_obj, dict):
+        for v in cur_obj.values():
+            ratio, obj = unpack_dict_and_match(v, base_str, ratio_threshold, match_func)
+            if ratio > ratio_threshold:
+                return ratio, obj
+
+    elif isinstance(cur_obj, list):
+        for item in cur_obj:
+            ratio, obj = unpack_dict_and_match(
+                item, base_str, ratio_threshold, match_func
+            )
+            if ratio > ratio_threshold:
+                return ratio, obj
+
+    else:
+        if isinstance(cur_obj, str):
+            return match_func(base_str, cur_obj.lower()), cur_obj
+        else:
+            return 0, None
+
+    return 0, None
+
+
+def is_zip_url(url: str) -> bool:
+    """Check if URL points to a ZIP file based on file extension.
+
+    Args:
+        url: Resource URL to check
+
+    Returns:
+        True if URL path ends with .zip (case-insensitive)
+    """
+    path = urlparse(url).path.lower()
+    return path.endswith(".zip")
+
+
+def list_pdf_members(zip_path: Path) -> list[str]:
+    """List all PDF files in a ZIP archive.
+
+    Args:
+        zip_path: Path to the ZIP file
+
+    Returns:
+        List of member paths that are PDF files (not directories)
+    """
+    with ZipFile(zip_path) as zf:
+        return [
+            m
+            for m in zf.namelist()
+            if m.lower().endswith(".pdf") and not m.endswith("/")
+        ]
+
+
+def list_all_members(zip_path: Path) -> list[str]:
+    """List all non-directory members in a ZIP archive.
+
+    Args:
+        zip_path: Path to the ZIP file
+
+    Returns:
+        List of all file member paths (excluding directories)
+    """
+    with ZipFile(zip_path) as zf:
+        return [m for m in zf.namelist() if not m.endswith("/")]
+
+
+def extract_member_safe(zf: ZipFile, member: str, dest_root: Path) -> Path:
+    """Safely extract a ZIP member, preventing path traversal attacks.
+
+    Args:
+        zf: Open ZipFile object
+        member: Member path to extract
+        dest_root: Destination directory
+
+    Returns:
+        Path to the extracted file
+
+    Raises:
+        ValueError: If member path would escape dest_root (zip-slip attack)
+    """
+    target = (dest_root / member).resolve()
+
+    if not str(target).startswith(str(dest_root.resolve())):
+        raise ValueError(f"Unsafe zip member path: {member}")
+
+    zf.extract(member, dest_root)
+    return target
+
+
+def download_resource(
+    url: str,
+    resource_folder: Path,
+    client: AzureBlobClient,
+    skip_existing: bool = True,
+) -> Path:
+    """Download a resource from Azure Blob Storage.
+
+    Args:
+        url: Full URL to the resource
+        resource_folder: Local folder to download to
+        client: Azure Blob Client instance
+        skip_existing: Skip download if file already exists
+
+    Returns:
+        Path to the downloaded file
+    """
+    full_path = url.split(".net/")[1]
+    cloud_path = CloudPath(
+        f"az://{full_path}",
+        client=client,
+    )
+    resource_path = resource_folder / cloud_path.name
+    if not (skip_existing and resource_path.exists()):
+        cloud_path.download_to(resource_path)
+    return resource_path
+
+
+def find_common_keys(content_dict: dict[str, dict]) -> list[str]:
+    """Find keys common to all content objects.
+
+    Args:
+        content_dict: Dictionary mapping IDs to content objects
+
+    Returns:
+        List of keys present in all content objects
+    """
+    keys = [set(k.keys()) for k in content_dict.values()]
+    common_keys = list(reduce(lambda x, y: x & y, keys))
+    return common_keys
+
+
+def create_metadata_records(
+    content_dict: dict[str, dict], common_keys: list[str]
+) -> list[dict]:
+    """Create metadata records with common keys plus raw JSON.
+
+    Args:
+        content_dict: Dictionary mapping IDs to content objects
+        common_keys: List of keys to extract
+
+    Returns:
+        List of metadata dictionaries
+    """
+    metadata = [
+        {k: v for k, v in content_dict[id].items() if k in common_keys}
+        | {"raw": json.dumps(content_dict[id])}
+        for id in content_dict.keys()
+    ]
+    return metadata
+
+
+def process_jsonl_file(
+    jsonl_path: Path,
+    base_str_list: list[str],
+    ratio_threshold: int = 95,
+) -> tuple[dict, dict, dict]:
+    """Process a JSONL file to classify and extract content.
+
+    Args:
+        jsonl_path: Path to the JSONL file
+        base_str_list: List of category strings to match (e.g., ["lesson plan", "storybook"])
+        ratio_threshold: Fuzzy matching threshold
+
+    Returns:
+        Tuple of (verify_class, all_content_dict, flat_content_dict)
+    """
+    verify_class = {"Unclassed": {}}
+    all_content_dict = {}
+    flat_content_dict = {}
+
+    with open(jsonl_path, encoding="utf-8") as file:
+        resource_content = json.load(file)
+
+    all_content_dict[jsonl_path.name] = resource_content
+
+    for content in resource_content:
+        _id = content.get("_id")
+        verify_class["Unclassed"][_id] = content
+
+    for base_str in base_str_list:
+        verify_class[base_str] = {}
+        resource_content = all_content_dict[jsonl_path.name]
+
+        for content in resource_content:
+            _id = content.get("_id")
+            flat_content_dict[_id] = content
+
+            if _id is None:
+                continue
+
+            url = get_storage_url(content)
+            ratio, obj = unpack_dict_and_match(content, base_str, ratio_threshold)
+
+            if ratio > ratio_threshold:
+                if "content_category" in content:
+                    if "duplicate" in content and base_str not in content["duplicate"]:
+                        content["duplicate"].append(base_str)
+                    else:
+                        content["duplicate"] = [base_str]
+                    verify_class[base_str].update({_id: (url, obj)})
+                else:
+                    content["content_category"] = base_str
+                    verify_class[base_str].update({_id: (url, obj)})
+
+                if _id in verify_class["Unclassed"]:
+                    verify_class["Unclassed"].pop(_id)
+
+    return verify_class, all_content_dict, flat_content_dict

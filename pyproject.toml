@@ -24,6 +24,7 @@ dependencies = [
     "seaborn>=0.13.2",
     "pyarrow>=22.0.0",
     "fastparquet>=2024.11.0",
+    "tldextract>=5.3.0",
 ]
 
 [project.urls]
