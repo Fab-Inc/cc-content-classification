@@ -109,19 +109,17 @@ def main():
                 if not url:
                     continue
 
-                if is_zip_url(url):
-                    try:
-                        resource_folder = OUTPUT_DIR / "resources" / jsonl_file.stem
-                        resource_folder.mkdir(parents=True, exist_ok=True)
+                try:
+                    resource_folder = OUTPUT_DIR / "resources" / jsonl_file.stem
+                    resource_folder.mkdir(parents=True, exist_ok=True)
 
-                        zip_local = download_resource(
-                            url, resource_folder, azure_client
-                        )
+                    local_file = download_resource(url, resource_folder, azure_client)
 
-                        with ZipFile(zip_local) as zf:
-                            all_members = list_all_members(zip_local)
+                    if is_zip_url(url):
+                        with ZipFile(local_file) as zf:
+                            all_members = list_all_members(local_file)
 
-                            extract_dir = resource_folder / str(_id) / zip_local.stem
+                            extract_dir = resource_folder / str(_id) / local_file.stem
                             extract_dir.mkdir(parents=True, exist_ok=True)
 
                             for member in all_members:
@@ -151,31 +149,40 @@ def main():
                                         "local_path": str(rel_path),
                                     }
                                 )
+                    else:
+                        try:
+                            rel_path = local_file.relative_to(OUTPUT_DIR)
+                        except ValueError:
+                            rel_path = local_file.resolve().relative_to(
+                                OUTPUT_DIR.resolve()
+                            )
 
-                    except Exception as e:
-                        print(f"    Failed to process ZIP {url}: {e}")
+                        file_ext = Path(urlparse(url).path).suffix.lower().lstrip(".")
+
                         urls_data.append(
                             {
                                 "_id": _id,
                                 "url": url,
-                                "is_zip": True,
-                                "file_ext": "zip",
+                                "is_zip": False,
+                                "file_ext": file_ext or None,
                                 "content_category": category,
                                 "duplicates": ",".join(duplicates)
                                 if duplicates
                                 else None,
-                                "local_path": None,
+                                "local_path": str(rel_path),
                             }
                         )
-                else:
-                    file_ext = Path(urlparse(url).path).suffix.lower().lstrip(".")
 
+                except Exception as e:
+                    print(f"    Failed to download {url}: {e}")
+                    file_ext = Path(urlparse(url).path).suffix.lower().lstrip(".")
                     urls_data.append(
                         {
                             "_id": _id,
                             "url": url,
-                            "is_zip": False,
-                            "file_ext": file_ext or None,
+                            "is_zip": is_zip_url(url),
+                            "file_ext": file_ext
+                            or ("zip" if is_zip_url(url) else None),
                             "content_category": category,
                             "duplicates": ",".join(duplicates) if duplicates else None,
                             "local_path": None,

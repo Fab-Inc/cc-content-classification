@@ -9,14 +9,14 @@ Classify educational content from MongoDB JSONL exports, extract metadata and UR
 - Produces two outputs per input file:
   - **Metadata parquet**: normalized fields for analysis
   - **URLs parquet**: all resource URLs with file types, ZIP indicators, and (optionally) local paths to extracted files
-- Optionally downloads ZIPs from Azure Blob Storage and extracts members, recording their relative paths
+- Optionally downloads all resources from Azure Blob Storage and extracts ZIP members, recording their relative paths
 
 ## Workflow
 
 ```
 MongoDB JSONL → Classification (fuzzy matching) → Parquet outputs (metadata + URLs)
                                                  ↓
-Optional: Download ZIPs from Azure → Extract members → Record local paths
+Optional: Download resources from Azure → Extract ZIP members → Record local paths
 ```
 
 ## Installation
@@ -86,7 +86,7 @@ $ cc-content-classification process-content --all --download
 - `--output-dir`: Output directory (default: `data/processed`)
 - `--categories`: Categories to match (default: `"lesson plan" "storybook" "textbook"`)
 - `--threshold`: Fuzzy matching threshold 0–100 (default: 95)
-- `--download`: Download ZIPs from Azure and extract their contents
+- `--download`: Download all resources from Azure; extracts ZIP contents automatically
 
 ## Environment Variables
 
@@ -124,15 +124,16 @@ For each input JSONL file `<name>.jsonl`, the CLI writes to `--output-dir`:
   - `file_ext`: File extension (e.g., `pdf`, `png`, `zip`, `unknown`)
   - `content_category`: Assigned category for the document
   - `duplicates`: Comma-separated duplicate ids (if present)
-  - `local_path`: Relative path under `--output-dir` for extracted files (if `--download` and ZIP extraction succeeded); otherwise null
+  - `local_path`: Relative path under `--output-dir` for downloaded files (if `--download` succeeded); otherwise null
 
-### Extracted Files (when `--download` is used)
+### Downloaded Files (when `--download` is used)
 
-If `--download` is used and a URL is a ZIP:
+If `--download` is used:
 
-- ZIP is downloaded to `--output-dir/resources/<jsonl_stem>/`
-- Members are extracted to `--output-dir/resources/<jsonl_stem>/<doc_id>/<zip_stem>/`
-- Each extracted member produces a row in `<name>.urls.parquet` with `local_path` set to a path relative to `--output-dir`
+- All resources are downloaded to `--output-dir/resources/<jsonl_stem>/`
+- ZIP files are automatically extracted to `--output-dir/resources/<jsonl_stem>/<doc_id>/<zip_stem>/`
+- Non-ZIP files are stored as-is in `--output-dir/resources/<jsonl_stem>/`
+- Each downloaded file (or extracted ZIP member) produces a row in `<name>.urls.parquet` with `local_path` set to a path relative to `--output-dir`
 
 ## Feature Details
 
@@ -147,11 +148,13 @@ If `--download` is used and a URL is a ZIP:
 - Requires `AZURE_STORAGE_KEY` for authenticated access when using `--download`
 - Non-Azure or other hosts are not downloaded by this CLI
 
-### ZIP Handling
+### Resource Download and ZIP Handling
 
-- ZIP URLs are identified and, if `--download` is specified, downloaded and extracted
-- Every member is recorded; unknown extensions are labeled `unknown`
-- If extraction fails, the ZIP is still recorded with `local_path = null` so downstream steps can detect gaps
+- When `--download` is specified, all resources (ZIP and non-ZIP) are downloaded from Azure Blob Storage
+- ZIP files are automatically extracted after download; every member is recorded with its own row in the URLs parquet
+- Non-ZIP files are stored as-is and recorded with a single row
+- Unknown file extensions are labeled `unknown`
+- If download or extraction fails, the resource is still recorded with `local_path = null` so downstream steps can detect gaps
 
 ## Examples
 
@@ -191,4 +194,5 @@ $ cc-content-classification process-content --all --threshold 90
 - Integrate mongodb parsing
 - Allow other options than mongodb to create JSONL
 - Handle lesson plan splitting
+- (Potentially) Make data pipeline idempotent
 - (Potentially) Allow different content classification strategies
