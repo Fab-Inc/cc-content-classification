@@ -37,6 +37,8 @@ DATA_DIR = Path("data/databases")
 OUTPUT_DIR = Path("data/processed")
 CATEGORIES = ["lesson plan", "storybook", "textbook"]
 THRESHOLD = 95
+SKIP_EXISTING_DOWNLOADS = True  # Skip downloading files that already exist locally
+DOWNLOAD_CLASSIFIED_ONLY = True  # Only download resources for classified content
 COMMON_KEYS = [
     "website",
     "status",
@@ -109,11 +111,32 @@ def main():
                 if not url:
                     continue
 
+                # Skip download if DOWNLOAD_CLASSIFIED_ONLY is True and content is unclassified
+                if DOWNLOAD_CLASSIFIED_ONLY and not category:
+                    file_ext = Path(urlparse(url).path).suffix.lower().lstrip(".")
+                    urls_data.append(
+                        {
+                            "_id": _id,
+                            "url": url,
+                            "is_zip": is_zip_url(url),
+                            "file_ext": file_ext or None,
+                            "content_category": category,
+                            "duplicates": ",".join(duplicates) if duplicates else None,
+                            "local_path": None,
+                        }
+                    )
+                    continue
+
                 try:
                     resource_folder = OUTPUT_DIR / "resources" / jsonl_file.stem
                     resource_folder.mkdir(parents=True, exist_ok=True)
 
-                    local_file = download_resource(url, resource_folder, azure_client)
+                    local_file = download_resource(
+                        url,
+                        resource_folder,
+                        azure_client,
+                        skip_existing=SKIP_EXISTING_DOWNLOADS,
+                    )
 
                     if is_zip_url(url):
                         with ZipFile(local_file) as zf:

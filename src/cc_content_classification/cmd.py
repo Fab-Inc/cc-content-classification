@@ -63,6 +63,10 @@ def process_content(
     download: Annotated[
         bool, typer.Option(help="Download resources from Azure Blob Storage")
     ] = False,
+    download_classified_only: Annotated[
+        bool,
+        typer.Option(help="Only download resources for classified content"),
+    ] = True,
 ) -> None:
     """Process JSONL files for content matching and classification."""
     if all:
@@ -122,7 +126,11 @@ def process_content(
                 if not url:
                     continue
 
-                if download and azure_client:
+                if (
+                    download
+                    and azure_client
+                    and not (download_classified_only and not category)
+                ):
                     try:
                         resource_folder = output_dir / "resources" / jsonl_file.stem
                         resource_folder.mkdir(parents=True, exist_ok=True)
