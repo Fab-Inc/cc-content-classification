@@ -2,13 +2,13 @@
 
 import os
 from pathlib import Path
+from typing import Annotated
 from urllib.parse import urlparse
 from zipfile import ZipFile
 
 import pandas as pd
 import typer
 from cloudpathlib import AzureBlobClient
-from typing_extensions import Annotated
 
 from cc_content_classification.content_processing import (
     create_metadata_records,
@@ -52,9 +52,11 @@ def process_content(
     output_dir: Annotated[
         Path, typer.Option(help="Output directory for processed files")
     ] = Path("data/processed"),
-    categories: Annotated[
-        list[str], typer.Option(help="Categories to match")
-    ] = ["lesson plan", "storybook", "textbook"],
+    categories: Annotated[list[str], typer.Option(help="Categories to match")] = [
+        "lesson plan",
+        "storybook",
+        "textbook",
+    ],
     threshold: Annotated[
         int, typer.Option(help="Fuzzy matching threshold (0-100)")
     ] = 95,
@@ -123,9 +125,7 @@ def process_content(
                 if is_zip_url(url):
                     if download and azure_client:
                         try:
-                            resource_folder = (
-                                output_dir / "resources" / jsonl_file.stem
-                            )
+                            resource_folder = output_dir / "resources" / jsonl_file.stem
                             resource_folder.mkdir(parents=True, exist_ok=True)
 
                             zip_local = download_resource(
@@ -172,7 +172,9 @@ def process_content(
                                     )
 
                         except Exception as e:
-                            typer.echo(f"    Failed to process ZIP {url}: {e}", err=True)
+                            typer.echo(
+                                f"    Failed to process ZIP {url}: {e}", err=True
+                            )
                             urls_data.append(
                                 {
                                     "_id": _id,

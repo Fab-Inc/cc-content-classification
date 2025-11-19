@@ -224,7 +224,8 @@ def process_jsonl_file(
 
     Args:
         jsonl_path: Path to the JSONL file
-        base_str_list: List of category strings to match (e.g., ["lesson plan", "storybook"])
+        base_str_list: List of category strings to match
+            (e.g., ["lesson plan", "storybook"])
         ratio_threshold: Fuzzy matching threshold
 
     Returns:

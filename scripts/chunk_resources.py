@@ -16,7 +16,6 @@ import json
 import shutil
 from collections import defaultdict
 from pathlib import Path
-from typing import Dict, List, Tuple
 
 import pandas as pd
 from tqdm import tqdm

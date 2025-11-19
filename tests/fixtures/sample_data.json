@@ -1,0 +1,83 @@
+[
+  {
+    "_id": "test001",
+    "website": "example.com",
+    "contentId": "lesson-plan-math-1",
+    "__v": 0,
+    "title": "Mathematics Lesson Plan Grade 1",
+    "keywords": ["mathematics", "lesson plan", "grade 1"],
+    "status": "fetched",
+    "url": "https://example.com/",
+    "createdAt": "2025-01-01T10:00:00.000000",
+    "updatedAt": "2025-01-01T10:00:00.000000",
+    "storageResourceFile": {
+      "path": "test/lesson-math.pdf",
+      "url": "https://fabcontentcurationextsa.blob.core.windows.net/geeky-content/test/lesson-math.pdf"
+    }
+  },
+  {
+    "_id": "test002",
+    "website": "example.com",
+    "contentId": "storybook-adventure-1",
+    "__v": 0,
+    "title": "The Great Adventure Storybook",
+    "keywords": ["adventure", "storybook", "reading"],
+    "status": "fetched",
+    "url": "https://example.com/",
+    "createdAt": "2025-01-02T10:00:00.000000",
+    "updatedAt": "2025-01-02T10:00:00.000000",
+    "storageResourceFile": {
+      "url": "https://fabcontentcurationextsa.blob.core.windows.net/geeky-content/test/storybook.pdf"
+    }
+  },
+  {
+    "_id": "test003",
+    "website": "example.com",
+    "contentId": "textbook-science-1",
+    "__v": 0,
+    "title": "Science Textbook for Primary Schools",
+    "keywords": ["science", "textbook", "primary"],
+    "status": "fetched",
+    "url": "https://example.com/",
+    "createdAt": "2025-01-03T10:00:00.000000",
+    "updatedAt": "2025-01-03T10:00:00.000000",
+    "storageResourceFile": [
+      {
+        "url": "https://fabcontentcurationextsa.blob.core.windows.net/geeky-content/test/textbook-ch1.pdf"
+      },
+      {
+        "url": "https://fabcontentcurationextsa.blob.core.windows.net/geeky-content/test/textbook-ch2.pdf"
+      }
+    ]
+  },
+  {
+    "_id": "test004",
+    "website": "example.com",
+    "contentId": "random-content-1",
+    "__v": 0,
+    "title": "Random Educational Content",
+    "keywords": ["education", "random"],
+    "status": "fetched",
+    "url": "https://example.com/",
+    "createdAt": "2025-01-04T10:00:00.000000",
+    "updatedAt": "2025-01-04T10:00:00.000000",
+    "storageResourceFile": {
+      "url": "https://example.com/other/content.pdf"
+    }
+  },
+  {
+    "_id": "test005",
+    "website": "example.com",
+    "contentId": "zip-lesson-plan",
+    "__v": 0,
+    "title": "Complete Lesson Plan Package",
+    "keywords": ["complete", "lesson plan", "package"],
+    "status": "fetched",
+    "url": "https://example.com/",
+    "createdAt": "2025-01-05T10:00:00.000000",
+    "updatedAt": "2025-01-05T10:00:00.000000",
+    "storageResourceFile": {
+      "url": "https://fabcontentcurationextsa.blob.core.windows.net/geeky-content/test/lesson-plan.zip"
+    }
+  }
+]

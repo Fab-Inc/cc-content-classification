@@ -106,9 +106,7 @@ def main():
     if args.download:
         azure_storage_key = os.getenv("AZURE_STORAGE_KEY")
         if not azure_storage_key:
-            print(
-                "Warning: AZURE_STORAGE_KEY not set. Skipping resource downloads."
-            )
+            print("Warning: AZURE_STORAGE_KEY not set. Skipping resource downloads.")
         else:
             azure_client = AzureBlobClient(
                 "https://fabcontentcurationextsa.blob.core.windows.net",
