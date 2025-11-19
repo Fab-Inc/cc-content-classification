@@ -1,17 +1,20 @@
-"""Process JSONL files for content matching and classification.
+"""Process all JSONL files for content matching and classification with downloads.
 
-This script processes MongoDB export JSONL files to:
+This script processes all MongoDB export JSONL files in data/databases/ to:
 1. Classify content into categories (lesson plan, storybook, textbook)
 2. Extract metadata and create structured outputs
-3. Download resources from Azure Blob Storage (optional)
+3. Download and extract resources from Azure Blob Storage
 
 Usage:
-    python scripts/process_content_matching.py <jsonl_file>
-    python scripts/process_content_matching.py --all  # Process all files in data/databases/
+    export AZURE_STORAGE_KEY="your-key"
+    uv run python scripts/process_content_matching.py
+
+Environment Variables:
+    AZURE_STORAGE_KEY: Required. Azure Storage account key or SAS token.
 """
 
-import argparse
 import os
+import sys
 from pathlib import Path
 from urllib.parse import urlparse
 from zipfile import ZipFile
@@ -29,6 +32,11 @@ from cc_content_classification.content_processing import (
     process_jsonl_file,
 )
 
+# Configuration
+DATA_DIR = Path("data/databases")
+OUTPUT_DIR = Path("data/processed")
+CATEGORIES = ["lesson plan", "storybook", "textbook"]
+THRESHOLD = 95
 COMMON_KEYS = [
     "website",
     "status",
@@ -43,96 +51,54 @@ COMMON_KEYS = [
 
 
 def main():
-    parser = argparse.ArgumentParser(
-        description="Process JSONL files for content matching"
-    )
-    parser.add_argument(
-        "jsonl_file",
-        nargs="?",
-        type=Path,
-        help="Path to JSONL file to process",
-    )
-    parser.add_argument(
-        "--all",
-        action="store_true",
-        help="Process all JSONL files in data/databases/",
-    )
-    parser.add_argument(
-        "--data-dir",
-        type=Path,
-        default=Path("data/databases"),
-        help="Directory containing JSONL files (default: data/databases)",
-    )
-    parser.add_argument(
-        "--output-dir",
-        type=Path,
-        default=Path("data/processed"),
-        help="Output directory for processed files (default: data/processed)",
-    )
-    parser.add_argument(
-        "--categories",
-        nargs="+",
-        default=["lesson plan", "storybook", "textbook"],
-        help="Categories to match (default: lesson plan, storybook, textbook)",
-    )
-    parser.add_argument(
-        "--threshold",
-        type=int,
-        default=95,
-        help="Fuzzy matching threshold (default: 95)",
-    )
-    parser.add_argument(
-        "--download",
-        action="store_true",
-        help="Download resources from Azure Blob Storage",
+    """Process all JSONL files with downloads enabled."""
+    # Check for Azure credentials
+    azure_storage_key = os.getenv("AZURE_STORAGE_KEY")
+    if not azure_storage_key:
+        print("Error: AZURE_STORAGE_KEY environment variable not set.", file=sys.stderr)
+        print("Please set it before running this script.", file=sys.stderr)
+        sys.exit(1)
+
+    # Find all JSONL files
+    jsonl_files = list(DATA_DIR.glob("*.jsonl"))
+    if not jsonl_files:
+        print(f"No JSONL files found in {DATA_DIR}")
+        sys.exit(1)
+
+    print(f"Found {len(jsonl_files)} JSONL file(s) to process")
+
+    # Create output directory
+    OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
+
+    # Initialize Azure client
+    azure_client = AzureBlobClient(
+        "https://fabcontentcurationextsa.blob.core.windows.net",
+        credential=azure_storage_key,
     )
 
-    args = parser.parse_args()
-
-    if args.all:
-        jsonl_files = list(args.data_dir.glob("*.jsonl"))
-        if not jsonl_files:
-            print(f"No JSONL files found in {args.data_dir}")
-            return
-    elif args.jsonl_file:
-        jsonl_files = [args.jsonl_file]
-    else:
-        parser.print_help()
-        return
-
-    args.output_dir.mkdir(parents=True, exist_ok=True)
-
-    azure_client = None
-    if args.download:
-        azure_storage_key = os.getenv("AZURE_STORAGE_KEY")
-        if not azure_storage_key:
-            print("Warning: AZURE_STORAGE_KEY not set. Skipping resource downloads.")
-        else:
-            azure_client = AzureBlobClient(
-                "https://fabcontentcurationextsa.blob.core.windows.net",
-                credential=azure_storage_key,
-            )
-
+    # Process each file
     for jsonl_file in jsonl_files:
-        print(f"Processing {jsonl_file.name}...")
+        print(f"\nProcessing {jsonl_file.name}...")
 
+        # Classify content
         verify_class, all_content_dict, flat_content_dict = process_jsonl_file(
-            jsonl_file, args.categories, args.threshold
+            jsonl_file, CATEGORIES, THRESHOLD
         )
 
         print(f"  Total documents: {len(flat_content_dict)}")
         print(f"  Unclassified: {len(verify_class['Unclassed'])}")
-        for category in args.categories:
+        for category in CATEGORIES:
             print(f"  {category}: {len(verify_class[category])}")
 
+        # Create and save metadata
         metadata = create_metadata_records(flat_content_dict, COMMON_KEYS)
-
-        output_base = args.output_dir / jsonl_file.stem
+        output_base = OUTPUT_DIR / jsonl_file.stem
         metadata_df = pd.DataFrame(metadata)
         metadata_parquet = output_base.with_suffix(".metadata.parquet")
         metadata_df.to_parquet(metadata_parquet, engine="pyarrow", index=False)
         print(f"  Saved metadata to {metadata_parquet}")
 
+        # Process URLs and download resources
         urls_data = []
         for _id, content in flat_content_dict.items():
             urls = get_storage_url(content)
@@ -144,99 +110,50 @@ def main():
                     continue
 
                 if is_zip_url(url):
-                    if args.download and azure_client:
-                        try:
-                            resource_folder = (
-                                args.output_dir / "resources" / jsonl_file.stem
-                            )
-                            resource_folder.mkdir(parents=True, exist_ok=True)
+                    try:
+                        resource_folder = OUTPUT_DIR / "resources" / jsonl_file.stem
+                        resource_folder.mkdir(parents=True, exist_ok=True)
 
-                            zip_local = download_resource(
-                                url, resource_folder, azure_client
-                            )
+                        zip_local = download_resource(
+                            url, resource_folder, azure_client
+                        )
 
-                            with ZipFile(zip_local) as zf:
-                                all_members = list_all_members(zip_local)
+                        with ZipFile(zip_local) as zf:
+                            all_members = list_all_members(zip_local)
 
-                                extract_dir = (
-                                    resource_folder / str(_id) / zip_local.stem
-                                )
-                                extract_dir.mkdir(parents=True, exist_ok=True)
+                            extract_dir = resource_folder / str(_id) / zip_local.stem
+                            extract_dir.mkdir(parents=True, exist_ok=True)
 
-                                pdf_found = False
-                                pdf_count = 0
-                                nonpdf_count = 0
+                            for member in all_members:
+                                extracted = extract_member_safe(zf, member, extract_dir)
 
-                                for member in all_members:
-                                    extracted = extract_member_safe(
-                                        zf, member, extract_dir
+                                try:
+                                    rel_path = extracted.relative_to(OUTPUT_DIR)
+                                except ValueError:
+                                    rel_path = extracted.resolve().relative_to(
+                                        OUTPUT_DIR.resolve()
                                     )
 
-                                    if member.lower().endswith(".pdf"):
-                                        pdf_found = True
-                                        pdf_count += 1
-
-                                        try:
-                                            rel_path = extracted.relative_to(
-                                                args.output_dir
-                                            )
-                                        except ValueError:
-                                            rel_path = extracted.resolve().relative_to(
-                                                args.output_dir.resolve()
-                                            )
-
-                                        urls_data.append(
-                                            {
-                                                "_id": _id,
-                                                "url": url,
-                                                "is_zip": True,
-                                                "file_ext": "pdf",
-                                                "content_category": category,
-                                                "duplicates": ",".join(duplicates)
-                                                if duplicates
-                                                else None,
-                                                "local_path": str(rel_path),
-                                            }
-                                        )
-                                    else:
-                                        nonpdf_count += 1
-
-                                if not pdf_found:
-                                    urls_data.append(
-                                        {
-                                            "_id": _id,
-                                            "url": url,
-                                            "is_zip": True,
-                                            "file_ext": "zip",
-                                            "content_category": category,
-                                            "duplicates": ",".join(duplicates)
-                                            if duplicates
-                                            else None,
-                                            "local_path": None,
-                                        }
-                                    )
-
-                                print(
-                                    f"    Extracted {len(all_members)} file(s) from ZIP: "
-                                    f"{pdf_count} PDF(s), {nonpdf_count} non-PDF(s)"
+                                file_ext = (
+                                    Path(member).suffix.lower().lstrip(".") or "unknown"
                                 )
 
-                        except Exception as e:
-                            print(f"    Failed to process ZIP {url}: {e}")
-                            urls_data.append(
-                                {
-                                    "_id": _id,
-                                    "url": url,
-                                    "is_zip": True,
-                                    "file_ext": "zip",
-                                    "content_category": category,
-                                    "duplicates": ",".join(duplicates)
-                                    if duplicates
-                                    else None,
-                                    "local_path": None,
-                                }
-                            )
-                    else:
+                                urls_data.append(
+                                    {
+                                        "_id": _id,
+                                        "url": url,
+                                        "is_zip": True,
+                                        "file_ext": file_ext,
+                                        "content_category": category,
+                                        "duplicates": ",".join(duplicates)
+                                        if duplicates
+                                        else None,
+                                        "local_path": str(rel_path),
+                                    }
+                                )
+
+                    except Exception as e:
+                        print(f"    Failed to process ZIP {url}: {e}")
                         urls_data.append(
                             {
                                 "_id": _id,
@@ -265,10 +182,13 @@ def main():
                         }
                     )
 
+        # Save URLs
         urls_df = pd.DataFrame(urls_data)
         urls_parquet = output_base.with_suffix(".urls.parquet")
         urls_df.to_parquet(urls_parquet, engine="pyarrow", index=False)
         print(f"  Saved URLs to {urls_parquet}")
+
+    print(f"\nCompleted processing {len(jsonl_files)} file(s)")
 
 
 if __name__ == "__main__":
