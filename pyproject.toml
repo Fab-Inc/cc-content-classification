@@ -25,6 +25,9 @@ dependencies = [
     "pyarrow>=22.0.0",
     "fastparquet>=2024.11.0",
     "tldextract>=5.3.0",
+    "pymupdf>=1.26.6",
+    "pymupdf4llm>=0.2.3",
+    "fabdata-llm",
 ]
 
 [project.urls]
@@ -76,6 +79,9 @@ ignore = []
 
 [tool.ruff.lint.per-file-ignores]
 "scripts/*" = ["F401", "E501", "E402"]
+
+[tool.uv.sources]
+fabdata-llm = { git = "https://github.com/AI-for-Education/fabdata-llm.git" }
 
 [build-system]
 requires = ["hatchling"]
