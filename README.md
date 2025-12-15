@@ -30,22 +30,23 @@ $ pipx install uv
 $ uv sync
 ```
 
-Or via pip:
-
-```console
-$ pip install -e .
-```
-
 ## CLI Overview
 
-- **Command**: `cc-content-classification process-content`
-- **Inputs**: a single JSONL file, or all JSONL files in a directory
-- **Outputs per input file**:
+The CLI provides two commands that can be chained together:
+
+- **`process-content`**: Classify content and extract metadata from JSONL files
+- **`upload-gcs`**: Upload files to Google Cloud Storage
+
+**Inputs** (for `process-content`): a single JSONL file, or all JSONL files in a directory
+
+**Outputs per input file**:
   - `<stem>.metadata.parquet`
   - `<stem>.urls.parquet`
   - Optional extracted files under `output_dir/resources/<jsonl_stem>/<doc_id>/<zip_stem>/`
 
 ## Usage
+
+### Process Content
 
 Process a single file:
 
@@ -73,7 +74,52 @@ $ export AZURE_STORAGE_KEY="<account key or SAS token>"
 $ cc-content-classification process-content --all --download
 ```
 
+### Upload to Google Cloud Storage
+
+Upload a directory to GCS:
+
+```console
+$ cc-content-classification upload-gcs \
+    --project my-gcp-project \
+    data/processed \
+    my-bucket
+```
+
+Upload with a prefix (folder path in bucket):
+
+```console
+$ cc-content-classification upload-gcs \
+    --project my-gcp-project \
+    --prefix processed/2024 \
+    data/processed \
+    my-bucket
+```
+
+Overwrite existing files:
+
+```console
+$ cc-content-classification upload-gcs \
+    --project my-gcp-project \
+    --overwrite \
+    data/processed \
+    my-bucket
+```
+
+### Chaining Commands
+
+Commands can be chained in a single invocation. Process content and then upload results to GCS:
+
+```console
+$ cc-content-classification \
+    process-content --output-dir data/processed --all \
+    upload-gcs --project my-gcp-project --prefix results data/processed my-bucket
+```
+
+**Note:** When chaining commands, options must come before arguments for each command.
+
 ## CLI Options
+
+### process-content
 
 **Positional:**
 
@@ -88,12 +134,33 @@ $ cc-content-classification process-content --all --download
 - `--threshold`: Fuzzy matching threshold 0–100 (default: 95)
 - `--download`: Download all resources from Azure; extracts ZIP contents automatically
 
+### upload-gcs
+
+**Positional:**
+
+- `local_path`: Local directory or file to upload
+- `bucket`: GCS bucket name
+
+**Options:**
+
+- `--prefix`: Prefix (folder path) in the bucket (default: none)
+- `--overwrite`: Overwrite existing files in GCS (default: skip existing)
+- `--project`: GCP project ID (uses `GOOGLE_CLOUD_PROJECT` env var if not set)
+
 ## Environment Variables
 
 - **AZURE_STORAGE_KEY** (optional; required only when using `--download`):
   - Azure Storage account key or SAS token granting read access to:
     `https://fabcontentcurationextsa.blob.core.windows.net`
   - If not set, the CLI will skip downloads and still produce parquet outputs
+
+- **GOOGLE_CLOUD_PROJECT** (optional; for `upload-gcs`):
+  - GCP project ID for Google Cloud Storage uploads
+  - Can also be specified via `--project` option
+
+- **GOOGLE_APPLICATION_CREDENTIALS** (optional; for `upload-gcs`):
+  - Path to GCP service account JSON key file
+  - If not set, uses application default credentials (e.g., from `gcloud auth application-default login`)
 
 ## Expected Inputs
 
@@ -188,11 +255,9 @@ $ cc-content-classification process-content --all --threshold 90
 
 ## Open questions/next steps
 
-- Should unpacked zip files be saved somewhere on Azure?
-- Handle google cloud storage upload of meta-data and URL parquets?
-- Integrate into annotation workflow
 - Integrate mongodb parsing
 - Allow other options than mongodb to create JSONL
+- Include files other than pdf/doc/zip
 - Handle lesson plan splitting
 - (Potentially) Make data pipeline idempotent
 - (Potentially) Allow different content classification strategies
