@@ -2,10 +2,19 @@
 
 from collections.abc import Generator
 from pathlib import Path
+from typing import TypedDict
 
 from google.cloud import storage
 from google.cloud.storage import Bucket
 from tqdm import tqdm
+
+
+class UploadResult(TypedDict):
+    """Result of an upload operation."""
+
+    uploaded: tuple[str, ...]
+    skipped: tuple[str, ...]
+    failed: tuple[tuple[str, str], ...]
 
 
 def iter_local_files(local_path: Path) -> Generator[Path, None, None]:
@@ -75,7 +84,7 @@ def upload_directory_to_gcs(
     project: str | None = None,
     client: storage.Client | None = None,
     show_progress: bool = False,
-) -> dict[str, tuple[str, ...]]:
+) -> UploadResult:
     """Upload a directory or file to GCS.
 
     Args:
@@ -88,8 +97,10 @@ def upload_directory_to_gcs(
         show_progress: If True, display a progress bar
 
     Returns:
-        Dict with keys 'uploaded', 'skipped', 'failed' mapping to tuples of filenames.
-        Failed entries are tuples of (filename, error_message).
+        UploadResult with:
+            - uploaded: tuple of successfully uploaded filenames
+            - skipped: tuple of skipped filenames (already exist)
+            - failed: tuple of (filename, error_message) for failed uploads
     """
     if client is None:
         client = get_gcs_client(project=project)
