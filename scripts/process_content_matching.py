@@ -33,8 +33,9 @@ from cc_content_classification.content_processing import (
 )
 
 # Configuration
-DATA_DIR = Path("data/databases")
-OUTPUT_DIR = Path("data/processed")
+SCRIPT_DIR = Path(__file__).resolve().parent
+DATA_DIR = SCRIPT_DIR.parent / "data" / "databases"
+OUTPUT_DIR = SCRIPT_DIR.parent / "data" / "processed"
 CATEGORIES = ["lesson plan", "storybook", "textbook"]
 THRESHOLD = 95
 SKIP_EXISTING_DOWNLOADS = True  # Skip downloading files that already exist locally
@@ -148,12 +149,7 @@ def main():
                             for member in all_members:
                                 extracted = extract_member_safe(zf, member, extract_dir)
 
-                                try:
-                                    rel_path = extracted.relative_to(OUTPUT_DIR)
-                                except ValueError:
-                                    rel_path = extracted.resolve().relative_to(
-                                        OUTPUT_DIR.resolve()
-                                    )
+                                rel_path = extracted.resolve().relative_to(OUTPUT_DIR)
 
                                 file_ext = (
                                     Path(member).suffix.lower().lstrip(".") or "unknown"
@@ -173,12 +169,7 @@ def main():
                                     }
                                 )
                     else:
-                        try:
-                            rel_path = local_file.relative_to(OUTPUT_DIR)
-                        except ValueError:
-                            rel_path = local_file.resolve().relative_to(
-                                OUTPUT_DIR.resolve()
-                            )
+                        rel_path = local_file.resolve().relative_to(OUTPUT_DIR)
 
                         file_ext = Path(urlparse(url).path).suffix.lower().lstrip(".")
 

@@ -24,8 +24,9 @@ from tqdm import tqdm
 # CONFIGURATION
 # ============================================================================
 
+SCRIPT_DIR = Path(__file__).resolve().parent
 INPUT_CSV = "resource_single_url.csv"
-OUTPUT_BASE_DIR = Path("../data/resources")
+OUTPUT_BASE_DIR = SCRIPT_DIR.parent / "data" / "resources"
 MAX_CHUNK_SIZE_MB = 300
 MAX_FILE_SIZE_MB = 50
 MAX_CHUNK_SIZE_BYTES = MAX_CHUNK_SIZE_MB * 1024 * 1024  # 314,572,800 bytes
@@ -344,9 +345,8 @@ def main():
     print("=" * 70 + "\n")
 
     # Get paths
-    script_dir = Path(__file__).parent
-    csv_path = script_dir / INPUT_CSV
-    output_base = (script_dir / OUTPUT_BASE_DIR).resolve()
+    csv_path = SCRIPT_DIR / INPUT_CSV
+    output_base = OUTPUT_BASE_DIR
 
     if not csv_path.exists():
         raise FileNotFoundError(f"Input CSV not found: {csv_path}")
@@ -365,7 +365,7 @@ def main():
     summary = create_folder_structure_and_copy_files(chunks_by_category, output_base)
 
     # Step 4: Save summary report
-    summary_path = script_dir / "chunking_summary.json"
+    summary_path = SCRIPT_DIR / "chunking_summary.json"
     save_summary_report(summary, exclusions, summary_path)
 
     # Final summary
