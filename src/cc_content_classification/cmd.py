@@ -20,7 +20,7 @@ from cc_content_classification.content_processing import (
     process_jsonl_file,
 )
 
-app = typer.Typer()
+app = typer.Typer(chain=True)
 
 COMMON_KEYS = [
     "website",
@@ -33,6 +33,72 @@ COMMON_KEYS = [
     "updatedAt",
     "createdAt",
 ]
+
+
+@app.command()
+def upload_gcs(
+    local_path: Annotated[
+        Path,
+        typer.Argument(help="Local directory or file to upload"),
+    ],
+    bucket: Annotated[
+        str,
+        typer.Argument(help="GCS bucket name"),
+    ],
+    prefix: Annotated[
+        str,
+        typer.Option(help="Prefix (folder path) in the bucket"),
+    ] = "",
+    overwrite: Annotated[
+        bool,
+        typer.Option(help="Overwrite existing files in GCS"),
+    ] = False,
+    project: Annotated[
+        str | None,
+        typer.Option(help="GCP project ID (uses GOOGLE_CLOUD_PROJECT if not set)"),
+    ] = None,
+) -> None:
+    """Upload files to Google Cloud Storage."""
+    from cc_content_classification.storage import upload_directory_to_gcs
+
+    if not local_path.exists():
+        typer.echo(f"Error: Path does not exist: {local_path}", err=True)
+        raise typer.Exit(code=1)
+
+    typer.echo(f"Uploading {local_path} to gs://{bucket}/{prefix}")
+    typer.echo(f"Overwrite existing: {overwrite}")
+
+    try:
+        result = upload_directory_to_gcs(
+            local_path=local_path,
+            bucket_name=bucket,
+            prefix=prefix,
+            overwrite=overwrite,
+            project=project,
+            show_progress=True,
+        )
+
+        typer.echo("Upload complete:")
+        typer.echo(f"  Uploaded: {len(result['uploaded'])}")
+        typer.echo(f"  Skipped: {len(result['skipped'])}")
+        typer.echo(f"  Failed: {len(result['failed'])}")
+
+        if result["skipped"]:
+            typer.echo("\nSkipped files (already exist):")
+            for filename in result["skipped"]:
+                typer.echo(f"  - {filename}")
+
+        if result["failed"]:
+            typer.echo("\nFailed files:")
+            for filename, error in result["failed"]:
+                typer.echo(f"  - {filename}: {error}")
+            raise typer.Exit(code=1)
+
+    except typer.Exit:
+        raise
+    except Exception as e:
+        typer.echo(f"Error uploading to GCS: {e}", err=True)
+        raise typer.Exit(code=1)
 
 
 @app.command()
@@ -153,12 +219,9 @@ def process_content(
                                         zf, member, extract_dir
                                     )
 
-                                    try:
-                                        rel_path = extracted.relative_to(output_dir)
-                                    except ValueError:
-                                        rel_path = extracted.resolve().relative_to(
-                                            output_dir.resolve()
-                                        )
+                                    rel_path = extracted.resolve().relative_to(
+                                        output_dir.resolve()
+                                    )
 
                                     file_ext = (
                                         Path(member).suffix.lower().lstrip(".")
