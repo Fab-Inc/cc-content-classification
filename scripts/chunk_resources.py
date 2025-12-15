@@ -203,8 +203,7 @@ def create_chunks_by_category(df: pd.DataFrame) -> dict[str, list[list[dict]]]:
     print("Creating chunks by category...")
     chunks_by_category = {}
 
-    for category in df["category"].unique():
-        category_df = df[df["category"] == category]
+    for category, category_df in df.groupby("category"):
         files = category_df.to_dict("records")
 
         chunks = chunk_files_by_size(files, PRACTICAL_CHUNK_LIMIT)
