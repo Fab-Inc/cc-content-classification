@@ -423,6 +423,22 @@ def process_resource(pdf_path: str, base_output_dir: str, model_name: str):
         print("No lessons found. Skipping splitting.")
         return
 
+    # Enrich lessons with coordinate information for visualization
+    blocks_by_order = {b.order: b for b in blocks}
+    for lesson in lessons:
+        s_ord = lesson.get("start_order")
+        e_ord = lesson.get("end_order")
+
+        start_block = blocks_by_order.get(s_ord)
+        if start_block:
+            lesson["start_page"] = start_block.page
+            lesson["start_y"] = start_block.bbox[1]  # Top of the start block
+
+        end_block = blocks_by_order.get(e_ord)
+        if end_block:
+            lesson["end_page"] = end_block.page
+            lesson["end_y"] = end_block.bbox[3]  # Bottom of the end block
+
     # Save the prediction for debugging
     os.makedirs(output_dir, exist_ok=True)
     debug_json_path = os.path.join(output_dir, "segmentation_debug.json")
