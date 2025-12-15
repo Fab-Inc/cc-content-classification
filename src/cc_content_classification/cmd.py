@@ -1,13 +1,244 @@
 """Command-line interface."""
 
+import os
+from pathlib import Path
+from typing import Annotated
+from urllib.parse import urlparse
+from zipfile import ZipFile
+
+import pandas as pd
 import typer
+from cloudpathlib import AzureBlobClient
+
+from cc_content_classification.content_processing import (
+    create_metadata_records,
+    download_resource,
+    extract_member_safe,
+    get_storage_url,
+    is_zip_url,
+    list_all_members,
+    process_jsonl_file,
+)
 
 app = typer.Typer()
 
+COMMON_KEYS = [
+    "website",
+    "status",
+    "__v",
+    "_id",
+    "title",
+    "contentId",
+    "url",
+    "updatedAt",
+    "createdAt",
+]
+
 
 @app.command()
-def main() -> None:
-    """Cc Content Classification."""
+def process_content(
+    jsonl_file: Annotated[
+        Path,
+        typer.Argument(
+            help="Path to JSONL file to process, or use --all to process all files"
+        ),
+    ] = None,
+    all: Annotated[
+        bool, typer.Option("--all", help="Process all JSONL files in data directory")
+    ] = False,
+    data_dir: Annotated[
+        Path, typer.Option(help="Directory containing JSONL files")
+    ] = Path("data/databases"),
+    output_dir: Annotated[
+        Path, typer.Option(help="Output directory for processed files")
+    ] = Path("data/processed"),
+    categories: Annotated[list[str], typer.Option(help="Categories to match")] = [
+        "lesson plan",
+        "storybook",
+        "textbook",
+    ],
+    threshold: Annotated[
+        int, typer.Option(help="Fuzzy matching threshold (0-100)")
+    ] = 95,
+    download: Annotated[
+        bool, typer.Option(help="Download resources from Azure Blob Storage")
+    ] = False,
+    download_classified_only: Annotated[
+        bool,
+        typer.Option(help="Only download resources for classified content"),
+    ] = True,
+) -> None:
+    """Process JSONL files for content matching and classification."""
+    if all:
+        jsonl_files = list(data_dir.glob("*.jsonl"))
+        if not jsonl_files:
+            typer.echo(f"No JSONL files found in {data_dir}")
+            raise typer.Exit(code=1)
+    elif jsonl_file:
+        jsonl_files = [jsonl_file]
+    else:
+        typer.echo("Error: Must specify either a JSONL file or use --all flag")
+        raise typer.Exit(code=1)
+
+    output_dir.mkdir(parents=True, exist_ok=True)
+
+    azure_client = None
+    if download:
+        azure_storage_key = os.getenv("AZURE_STORAGE_KEY")
+        if not azure_storage_key:
+            typer.echo(
+                "Warning: AZURE_STORAGE_KEY not set. Skipping resource downloads.",
+                err=True,
+            )
+        else:
+            azure_client = AzureBlobClient(
+                "https://fabcontentcurationextsa.blob.core.windows.net",
+                credential=azure_storage_key,
+            )
+
+    for jsonl_file in jsonl_files:
+        typer.echo(f"Processing {jsonl_file.name}...")
+
+        verify_class, all_content_dict, flat_content_dict = process_jsonl_file(
+            jsonl_file, categories, threshold
+        )
+
+        typer.echo(f"  Total documents: {len(flat_content_dict)}")
+        typer.echo(f"  Unclassified: {len(verify_class['Unclassed'])}")
+        for category in categories:
+            typer.echo(f"  {category}: {len(verify_class[category])}")
+
+        metadata = create_metadata_records(flat_content_dict, COMMON_KEYS)
+
+        output_base = output_dir / jsonl_file.stem
+        metadata_df = pd.DataFrame(metadata)
+        metadata_parquet = output_base.with_suffix(".metadata.parquet")
+        metadata_df.to_parquet(metadata_parquet, engine="pyarrow", index=False)
+        typer.echo(f"  Saved metadata to {metadata_parquet}")
+
+        urls_data = []
+        for _id, content in flat_content_dict.items():
+            urls = get_storage_url(content)
+            category = content.get("content_category")
+            duplicates = content.get("duplicate", [])
+
+            for url in urls:
+                if not url:
+                    continue
+
+                if (
+                    download
+                    and azure_client
+                    and not (download_classified_only and not category)
+                ):
+                    try:
+                        resource_folder = output_dir / "resources" / jsonl_file.stem
+                        resource_folder.mkdir(parents=True, exist_ok=True)
+
+                        local_file = download_resource(
+                            url, resource_folder, azure_client
+                        )
+
+                        if is_zip_url(url):
+                            with ZipFile(local_file) as zf:
+                                all_members = list_all_members(local_file)
+
+                                extract_dir = (
+                                    resource_folder / str(_id) / local_file.stem
+                                )
+                                extract_dir.mkdir(parents=True, exist_ok=True)
+
+                                for member in all_members:
+                                    extracted = extract_member_safe(
+                                        zf, member, extract_dir
+                                    )
+
+                                    try:
+                                        rel_path = extracted.relative_to(output_dir)
+                                    except ValueError:
+                                        rel_path = extracted.resolve().relative_to(
+                                            output_dir.resolve()
+                                        )
+
+                                    file_ext = (
+                                        Path(member).suffix.lower().lstrip(".")
+                                        or "unknown"
+                                    )
+
+                                    urls_data.append(
+                                        {
+                                            "_id": _id,
+                                            "url": url,
+                                            "is_zip": True,
+                                            "file_ext": file_ext,
+                                            "content_category": category,
+                                            "duplicates": ",".join(duplicates)
+                                            if duplicates
+                                            else None,
+                                            "local_path": str(rel_path),
+                                        }
+                                    )
+                        else:
+                            try:
+                                rel_path = local_file.relative_to(output_dir)
+                            except ValueError:
+                                rel_path = local_file.resolve().relative_to(
+                                    output_dir.resolve()
+                                )
+
+                            file_ext = (
+                                Path(urlparse(url).path).suffix.lower().lstrip(".")
+                            )
+
+                            urls_data.append(
+                                {
+                                    "_id": _id,
+                                    "url": url,
+                                    "is_zip": False,
+                                    "file_ext": file_ext or None,
+                                    "content_category": category,
+                                    "duplicates": ",".join(duplicates)
+                                    if duplicates
+                                    else None,
+                                    "local_path": str(rel_path),
+                                }
+                            )
+
+                    except Exception as e:
+                        typer.echo(f"    Failed to download {url}: {e}", err=True)
+                        file_ext = Path(urlparse(url).path).suffix.lower().lstrip(".")
+                        urls_data.append(
+                            {
+                                "_id": _id,
+                                "url": url,
+                                "is_zip": is_zip_url(url),
+                                "file_ext": file_ext
+                                or ("zip" if is_zip_url(url) else None),
+                                "content_category": category,
+                                "duplicates": ",".join(duplicates)
+                                if duplicates
+                                else None,
+                                "local_path": None,
+                            }
+                        )
+                else:
+                    file_ext = Path(urlparse(url).path).suffix.lower().lstrip(".")
+                    urls_data.append(
+                        {
+                            "_id": _id,
+                            "url": url,
+                            "is_zip": is_zip_url(url),
+                            "file_ext": file_ext or None,
+                            "content_category": category,
+                            "duplicates": ",".join(duplicates) if duplicates else None,
+                            "local_path": None,
+                        }
+                    )
+
+        urls_df = pd.DataFrame(urls_data)
+        urls_parquet = output_base.with_suffix(".urls.parquet")
+        urls_df.to_parquet(urls_parquet, engine="pyarrow", index=False)
+        typer.echo(f"  Saved URLs to {urls_parquet}")
 
 
 if __name__ == "__main__":

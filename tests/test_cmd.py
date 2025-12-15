@@ -1,10 +1,9 @@
 """Test cases for the __main__ module."""
 
 import pytest
-import typer
 from typer.testing import CliRunner
 
-from cc_content_classification.cmd import app, main
+from cc_content_classification.cmd import app
 
 
 @pytest.fixture
@@ -13,11 +12,8 @@ def runner() -> CliRunner:
     return CliRunner()
 
 
-def test_main_succeeds(runner: CliRunner) -> None:
-    """It exits with a status code of zero."""
-    result = runner.invoke(app)
+def test_app_help(runner: CliRunner) -> None:
+    """It shows help when invoked with --help."""
+    result = runner.invoke(app, ["--help"])
     assert result.exit_code == 0
-    app_cust = typer.Typer()
-    app_cust.command()(main)
-    result = runner.invoke(app_cust)
-    assert result.exit_code == 0
+    assert "Process JSONL files for content matching" in result.stdout

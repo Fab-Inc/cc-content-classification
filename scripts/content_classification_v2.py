@@ -1,4 +1,3 @@
-# %%
 import copy
 import json
 import os
@@ -145,4 +144,3 @@ for base_str in ["lesson plan", "textbooks", "storybooks"]:
         plt.show()
     else:
         print(f"No matches found above threshold ({ratio_threshold}).")
-# %%
