@@ -236,6 +236,9 @@ def process_content(
                     )
 
         urls_df = pd.DataFrame(urls_data)
+        # ensure duplicates is nullable string type
+        if not urls_df.empty:
+            urls_df["duplicates"] = urls_df["duplicates"].astype("string")
         urls_parquet = output_base.with_suffix(".urls.parquet")
         urls_df.to_parquet(urls_parquet, engine="pyarrow", index=False)
         typer.echo(f"  Saved URLs to {urls_parquet}")
