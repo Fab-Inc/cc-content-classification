@@ -16,38 +16,57 @@ def clean_path(path: str) -> str:
     return re.sub(r"\[\d+\]", "", path)
 
 
+def _extract_urls_from_value(value):
+    """Extract URLs from a value that may be string, dict, or list.
+
+    Args:
+        value: Can be a string URL, dict with "url" key, or list of such items
+
+    Returns:
+        List of extracted URLs
+    """
+    urls = []
+    if isinstance(value, str) and value:
+        urls.append(value)
+    elif isinstance(value, dict) and "url" in value:
+        urls.append(value["url"])
+    elif isinstance(value, list):
+        for item in value:
+            if isinstance(item, dict) and "url" in item:
+                urls.append(item["url"])
+    return urls
+
+
 def get_storage_url(content):
     """Extract storage URLs from content object.
 
-    Handles various storage URL formats in MongoDB objects:
-    - storageResourceFile as string, dict, or list
+    Uses pattern matching to find URL fields:
+    - Any key starting with "storage" or "resource" where value contains URLs
     - resources array with resourceUrl fields
     """
+    urls = []
+
     if "storageResourceFileFailed" in content and content["storageResourceFileFailed"]:
-        url = [None]
+        return [None]
 
-    elif "storageResourceFile" in content:
-        url_dict = content["storageResourceFile"]
-        if isinstance(url_dict, list):
-            url_dict = [v for v in url_dict if v]
-            url = [dd["url"] for dd in url_dict]
-        else:
-            if "url" in url_dict:
-                url = [url_dict["url"]]
-            else:
-                url = [None]
+    # Pattern-based extraction: any key starting with "storage" or "resource"
+    for key, value in content.items():
+        key_lower = key.lower()
+        if key_lower.startswith(("storage", "resource")):
+            # Skip "Failed" flag fields and "resources" (handled separately)
+            if key_lower.endswith("failed") or key == "resources":
+                continue
+            urls.extend(_extract_urls_from_value(value))
 
-    else:
-        if "resources" in content:
-            url = [
-                entry["resourceUrl"]
-                for resource in content["resources"]
-                for entry in resource["content"]
-            ]
-        else:
-            url = [None]
+    # Check resources array (nested structure)
+    if "resources" in content and isinstance(content["resources"], list):
+        for resource in content["resources"]:
+            if isinstance(resource, dict) and "content" in resource:
+                for entry in resource["content"]:
+                    if isinstance(entry, dict) and "resourceUrl" in entry:
+                        urls.append(entry["resourceUrl"])
 
-    return url
+    return urls if urls else [None]
 
 
 def unpack_dict_and_match(
@@ -236,7 +255,14 @@ def process_jsonl_file(
     flat_content_dict = {}
 
     with open(jsonl_path, encoding="utf-8") as file:
-        resource_content = json.load(file)
+        content = file.read()
+        if not content.strip():
+            # Empty file - return empty results
+            for base_str in base_str_list:
+                verify_class[base_str] = {}
+            all_content_dict[jsonl_path.name] = []
+            return verify_class, all_content_dict, flat_content_dict
+        resource_content = json.loads(content)
 
     all_content_dict[jsonl_path.name] = resource_content
 
