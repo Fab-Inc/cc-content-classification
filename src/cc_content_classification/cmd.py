@@ -19,6 +19,14 @@ from cc_content_classification.content_processing import (
     list_all_members,
     process_jsonl_file,
 )
+from cc_content_classification.sftp_processing import (
+    SFTPAuthenticationError,
+    SFTPConfigurationError,
+    SFTPConnectionError,
+    get_sftp_config_from_env,
+    process_sftp_folder,
+    sftp_connection,
+)
 
 app = typer.Typer(chain=True)
 
@@ -305,6 +313,93 @@ def process_content(
         urls_parquet = output_base.with_suffix(".urls.parquet")
         urls_df.to_parquet(urls_parquet, engine="pyarrow", index=False)
         typer.echo(f"  Saved URLs to {urls_parquet}")
+
+
+@app.command()
+def process_sftp(
+    root_folder: Annotated[
+        str,
+        typer.Argument(help="Root folder name on SFTP server to process"),
+    ],
+    output_dir: Annotated[
+        Path, typer.Option(help="Output directory for processed files")
+    ] = Path("data/processed"),
+    categories: Annotated[list[str], typer.Option(help="Categories to match")] = [
+        "lesson plan",
+        "storybook",
+        "textbook",
+    ],
+    threshold: Annotated[
+        int, typer.Option(help="Fuzzy matching threshold (0-100)")
+    ] = 95,
+) -> None:
+    """Process files on SFTP server for content classification.
+
+    Lists all files in the specified root folder on the SFTP server,
+    classifies them based on file and folder names using fuzzy matching,
+    and outputs two parquet files with metadata and URL information.
+
+    Authentication uses environment variables:
+    - SFTP_HOST: Server hostname
+    - SFTP_PORT: Port (default: 22)
+    - SFTP_USER: Username
+    - SFTP_PASSWORD or SFTP_KEY_PATH: Authentication method
+    """
+    try:
+        config = get_sftp_config_from_env()
+    except SFTPConfigurationError as e:
+        typer.echo(f"Configuration error: {e}", err=True)
+        raise typer.Exit(code=1)
+
+    output_dir.mkdir(parents=True, exist_ok=True)
+
+    typer.echo(f"Connecting to SFTP server {config['host']}...")
+
+    try:
+        with sftp_connection(config) as sftp:
+            typer.echo(f"Listing files in {root_folder}...")
+
+            metadata_records, url_records = process_sftp_folder(
+                sftp, root_folder, config["host"], categories, threshold
+            )
+
+            typer.echo(f"  Found {len(metadata_records)} files")
+
+            category_counts: dict[str, int] = {"Unclassified": 0}
+            for cat in categories:
+                category_counts[cat] = 0
+
+            for record in metadata_records:
+                cat = record.get("content_category")
+                if cat:
+                    category_counts[cat] = category_counts.get(cat, 0) + 1
+                else:
+                    category_counts["Unclassified"] += 1
+
+            typer.echo(f"  Total files: {len(metadata_records)}")
+            typer.echo(f"  Unclassified: {category_counts['Unclassified']}")
+            for category in categories:
+                typer.echo(f"  {category}: {category_counts.get(category, 0)}")
+
+            folder_name = root_folder.rstrip("/").split("/")[-1]
+            output_base = output_dir / folder_name
+
+            metadata_df = pd.DataFrame(metadata_records)
+            metadata_parquet = output_base.with_suffix(".metadata.parquet")
+            metadata_df.to_parquet(metadata_parquet, engine="pyarrow", index=False)
+            typer.echo(f"  Saved metadata to {metadata_parquet}")
+
+            urls_df = pd.DataFrame(url_records)
+            urls_parquet = output_base.with_suffix(".urls.parquet")
+            urls_df.to_parquet(urls_parquet, engine="pyarrow", index=False)
+            typer.echo(f"  Saved URLs to {urls_parquet}")
+
+    except SFTPAuthenticationError as e:
+        typer.echo(f"Authentication failed: {e}", err=True)
+        raise typer.Exit(code=1)
+    except SFTPConnectionError as e:
+        typer.echo(f"Connection failed: {e}", err=True)
+        raise typer.Exit(code=1)
 
 
 if __name__ == "__main__":
