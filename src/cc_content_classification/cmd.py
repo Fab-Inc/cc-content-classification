@@ -15,8 +15,11 @@ from cc_content_classification.content_processing import (
     download_resource,
     extract_member_safe,
     get_storage_url,
+    is_azure_blob_url,
+    is_pdf_url,
     is_zip_url,
     list_all_members,
+    list_pdf_members,
     process_jsonl_file,
 )
 
@@ -57,6 +60,10 @@ def upload_gcs(
         str | None,
         typer.Option(help="GCP project ID (uses GOOGLE_CLOUD_PROJECT if not set)"),
     ] = None,
+    skip_zip: Annotated[
+        bool,
+        typer.Option(help="Skip uploading ZIP files"),
+    ] = True,
 ) -> None:
     """Upload files to Google Cloud Storage."""
     from cc_content_classification.storage import upload_directory_to_gcs
@@ -67,6 +74,10 @@ def upload_gcs(
 
     typer.echo(f"Uploading {local_path} to gs://{bucket}/{prefix}")
     typer.echo(f"Overwrite existing: {overwrite}")
+    if skip_zip:
+        typer.echo("Skipping ZIP files")
+
+    skip_extensions = (".zip",) if skip_zip else None
 
     try:
         result = upload_directory_to_gcs(
@@ -76,6 +87,7 @@ def upload_gcs(
             overwrite=overwrite,
             project=project,
             show_progress=True,
+            skip_extensions=skip_extensions,
         )
 
         typer.echo("Upload complete:")
@@ -133,6 +145,10 @@ def process_content(
         bool,
         typer.Option(help="Only download resources for classified content"),
     ] = True,
+    pdf_only: Annotated[
+        bool,
+        typer.Option("--pdf-only", help="Only download PDF files (skips non-PDFs)"),
+    ] = False,
 ) -> None:
     """Process JSONL files for content matching and classification."""
     if all:
@@ -192,10 +208,18 @@ def process_content(
                 if not url:
                     continue
 
+                # Check if URL should be downloaded:
+                # - Must be an Azure blob URL
+                # - If pdf_only, must be PDF or ZIP (may contain PDFs)
+                should_download_url = is_azure_blob_url(url) and (
+                    not pdf_only or is_zip_url(url) or is_pdf_url(url)
+                )
+
                 if (
                     download
                     and azure_client
                     and not (download_classified_only and not category)
+                    and should_download_url
                 ):
                     try:
                         resource_folder = output_dir / "resources" / jsonl_file.stem
@@ -207,14 +231,35 @@ def process_content(
 
                         if is_zip_url(url):
                             with ZipFile(local_file) as zf:
-                                all_members = list_all_members(local_file)
+                                members = (
+                                    list_pdf_members(local_file)
+                                    if pdf_only
+                                    else list_all_members(local_file)
+                                )
+
+                                if not members:
+                                    # No matching files, record URL without local_path
+                                    urls_data.append(
+                                        {
+                                            "_id": _id,
+                                            "url": url,
+                                            "is_zip": True,
+                                            "file_ext": "zip",
+                                            "content_category": category,
+                                            "duplicates": ",".join(duplicates)
+                                            if duplicates
+                                            else None,
+                                            "local_path": None,
+                                        }
+                                    )
+                                    continue
 
                                 extract_dir = (
                                     resource_folder / str(_id) / local_file.stem
                                 )
                                 extract_dir.mkdir(parents=True, exist_ok=True)
 
-                                for member in all_members:
+                                for member in members:
                                     extracted = extract_member_safe(
                                         zf, member, extract_dir
                                     )

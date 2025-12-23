@@ -119,6 +119,31 @@ def is_zip_url(url: str) -> bool:
     return path.endswith(".zip")
 
 
+def is_pdf_url(url: str) -> bool:
+    """Check if URL points to a PDF file based on file extension.
+
+    Args:
+        url: Resource URL to check
+
+    Returns:
+        True if URL path ends with .pdf (case-insensitive)
+    """
+    path = urlparse(url).path.lower()
+    return path.endswith(".pdf")
+
+
+def is_azure_blob_url(url: str) -> bool:
+    """Check if URL is an Azure Blob Storage URL.
+
+    Args:
+        url: Resource URL to check
+
+    Returns:
+        True if URL is from Azure Blob Storage (.blob.core.windows.net)
+    """
+    return ".blob.core.windows.net/" in url
+
+
 def list_pdf_members(zip_path: Path) -> list[str]:
     """List all PDF files in a ZIP archive.
 

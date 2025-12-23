@@ -84,6 +84,7 @@ def upload_directory_to_gcs(
     project: str | None = None,
     client: storage.Client | None = None,
     show_progress: bool = False,
+    skip_extensions: tuple[str, ...] | None = None,
 ) -> UploadResult:
     """Upload a directory or file to GCS.
 
@@ -95,11 +96,12 @@ def upload_directory_to_gcs(
         project: GCP project ID (required if not set in environment)
         client: Optional GCS client (creates new one if not provided)
         show_progress: If True, display a progress bar
+        skip_extensions: File extensions to skip (e.g., (".zip", ".tar"))
 
     Returns:
         UploadResult with:
             - uploaded: tuple of successfully uploaded filenames
-            - skipped: tuple of skipped filenames (already exist)
+            - skipped: tuple of skipped filenames (already exist or filtered)
             - failed: tuple of (filename, error_message) for failed uploads
     """
     if client is None:
@@ -117,6 +119,10 @@ def upload_directory_to_gcs(
     file_iter = tqdm(files, desc="Uploading", unit="file") if show_progress else files
 
     for file_path in file_iter:
+        # Skip files with filtered extensions
+        if skip_extensions and file_path.suffix.lower() in skip_extensions:
+            skipped.append(str(file_path.relative_to(base_path)))
+            continue
         relative_path = file_path.relative_to(base_path)
         if prefix:
             blob_name = f"{prefix.rstrip('/')}/{relative_path}"
