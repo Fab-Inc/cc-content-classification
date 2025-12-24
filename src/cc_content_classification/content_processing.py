@@ -8,12 +8,36 @@ from urllib.parse import urlparse
 from zipfile import ZipFile
 
 from cloudpathlib import AzureBlobClient, CloudPath
-from rapidfuzz.fuzz import token_set_ratio
+from rapidfuzz.fuzz import partial_ratio
 
 
 def clean_path(path: str) -> str:
     """Remove list indices like [0] from a path string."""
     return re.sub(r"\[\d+\]", "", path)
+
+
+def partial_ratio_with_min_length(category: str, text: str) -> float:
+    """Compute partial ratio with length penalty for short texts.
+
+    Uses rapidfuzz partial_ratio but penalizes matches where the target text
+    is shorter than the category. This prevents false positives like
+    partial_ratio("lesson plan", "lp") returning a high score.
+
+    Args:
+        category: The category string to match (e.g., "lesson plan")
+        text: The target text to match against
+
+    Returns:
+        Adjusted score (0-100) where short texts are penalized
+    """
+    cat_lower = category.lower()
+    text_lower = text.lower()
+
+    raw_score = partial_ratio(cat_lower, text_lower)
+
+    # Penalize if text is shorter than category
+    len_ratio = min(1.0, len(text_lower) / len(cat_lower))
+    return raw_score * len_ratio
 
 
 def _extract_urls_from_value(value):
@@ -70,19 +94,22 @@ def get_storage_url(content):
 
 
 def unpack_dict_and_match(
-    cur_obj, base_str, ratio_threshold=95, match_func=token_set_ratio
+    cur_obj, base_str, ratio_threshold=95, match_func=None
 ) -> tuple[int, str | None]:
     """Recursively search for first string value matching base_str.
 
     Args:
         cur_obj: The object to search (dict, list, or scalar)
-        base_str: The string to match against
+        base_str: The string to match against (category)
         ratio_threshold: Minimum fuzzy match score (0-100)
-        match_func: Function to use for fuzzy matching
+        match_func: Function to use for fuzzy matching (category, text) -> score.
+            Defaults to partial_ratio_with_min_length.
 
     Returns:
         Tuple of (match_ratio, matched_string)
     """
+    if match_func is None:
+        match_func = partial_ratio_with_min_length
     if isinstance(cur_obj, dict):
         for v in cur_obj.values():
             ratio, obj = unpack_dict_and_match(v, base_str, ratio_threshold, match_func)

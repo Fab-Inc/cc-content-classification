@@ -11,7 +11,8 @@ from pathlib import Path
 from typing import TypedDict
 
 import paramiko
-from rapidfuzz.fuzz import partial_ratio
+
+from cc_content_classification.content_processing import partial_ratio_with_min_length
 
 
 class SFTPConfig(TypedDict):
@@ -261,8 +262,9 @@ def classify_sftp_file(
 ) -> tuple[str | None, int, str | None, list[str]]:
     """Classify a single file using fuzzy partial matching.
 
-    Uses partial_ratio from rapidfuzz to find substring matches
-    between categories and the classification text.
+    Uses partial_ratio_with_min_length to find substring matches
+    between categories and the classification text, with penalty
+    for short texts to avoid false positives.
 
     Args:
         sftp_file: File to classify
@@ -285,13 +287,7 @@ def classify_sftp_file(
     duplicates: list[str] = []
 
     for category in categories:
-        cat_lower = category.lower()
-        raw_score = partial_ratio(cat_lower, classification_text)
-
-        # Penalize if category is longer than the text (avoid short text false matches)
-        # e.g., partial_ratio("lesson plan", "lp") would be high but shouldn't match
-        len_ratio = min(1.0, len(classification_text) / len(cat_lower))
-        score = raw_score * len_ratio
+        score = partial_ratio_with_min_length(category, classification_text)
 
         if score > threshold:
             if primary_category is None:
