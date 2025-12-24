@@ -343,6 +343,10 @@ def process_sftp(
         bool,
         typer.Option(help="Skip downloading files that already exist locally"),
     ] = False,
+    pdf_only: Annotated[
+        bool,
+        typer.Option(help="Only download PDF files"),
+    ] = False,
 ) -> None:
     """Process files on SFTP server for content classification.
 
@@ -385,6 +389,7 @@ def process_sftp(
                 output_dir=output_dir if download else None,
                 download_classified_only=download_classified_only,
                 skip_existing=skip_existing,
+                pdf_only=pdf_only,
                 progress_callback=progress_cb if download else None,
             )
 

@@ -333,6 +333,7 @@ def process_sftp_folder(
     output_dir: Path | None = None,
     download_classified_only: bool = True,
     skip_existing: bool = False,
+    pdf_only: bool = False,
     progress_callback: Callable[[str], None] | None = None,
 ) -> tuple[list[dict], list[dict]]:
     """Process an SFTP folder and return metadata and URL records.
@@ -347,6 +348,7 @@ def process_sftp_folder(
         output_dir: Output directory for downloads (required if download=True)
         download_classified_only: Only download files that have a category
         skip_existing: Skip downloading files that already exist locally
+        pdf_only: Only download PDF files
         progress_callback: Optional callback(msg) for progress updates
 
     Returns:
@@ -386,6 +388,8 @@ def process_sftp_folder(
 
         if download and output_dir:
             should_download = category is not None or not download_classified_only
+            if pdf_only and sftp_file.file_ext != "pdf":
+                should_download = False
 
             if should_download:
                 remote_path = f"{root_folder_clean}/{sftp_file.relative_path}"

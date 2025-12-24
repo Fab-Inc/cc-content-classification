@@ -512,6 +512,75 @@ class TestProcessSFTPFolder:
         # Should have called sftp.get even though file exists
         mock_sftp.get.assert_called_once()
 
+    def test_pdf_only_downloads_only_pdfs(self, tmp_path: Path):
+        """Test that pdf_only=True only downloads PDF files."""
+        mock_sftp = MagicMock()
+
+        pdf_entry = MagicMock()
+        pdf_entry.filename = "document.pdf"
+        pdf_entry.st_mode = stat.S_IFREG
+
+        docx_entry = MagicMock()
+        docx_entry.filename = "document.docx"
+        docx_entry.st_mode = stat.S_IFREG
+
+        mock_sftp.listdir_attr.return_value = [pdf_entry, docx_entry]
+
+        progress_messages = []
+
+        def capture_progress(msg: str) -> None:
+            progress_messages.append(msg)
+
+        metadata, urls = process_sftp_folder(
+            mock_sftp,
+            "/website",
+            "sftp.example.com",
+            ["lesson plan"],
+            threshold=70,
+            download=True,
+            output_dir=tmp_path,
+            download_classified_only=False,
+            pdf_only=True,
+            progress_callback=capture_progress,
+        )
+
+        # Should only download the PDF file (one call)
+        assert mock_sftp.get.call_count == 1
+
+        # Check that only PDF was downloaded
+        downloaded_files = [msg for msg in progress_messages if "Downloaded" in msg]
+        assert len(downloaded_files) == 1
+        assert "document.pdf" in downloaded_files[0]
+
+    def test_pdf_only_false_downloads_all_files(self, tmp_path: Path):
+        """Test that pdf_only=False downloads all file types."""
+        mock_sftp = MagicMock()
+
+        pdf_entry = MagicMock()
+        pdf_entry.filename = "document.pdf"
+        pdf_entry.st_mode = stat.S_IFREG
+
+        docx_entry = MagicMock()
+        docx_entry.filename = "document.docx"
+        docx_entry.st_mode = stat.S_IFREG
+
+        mock_sftp.listdir_attr.return_value = [pdf_entry, docx_entry]
+
+        metadata, urls = process_sftp_folder(
+            mock_sftp,
+            "/website",
+            "sftp.example.com",
+            ["lesson plan"],
+            threshold=70,
+            download=True,
+            output_dir=tmp_path,
+            download_classified_only=False,
+            pdf_only=False,
+        )
+
+        # Should download both files
+        assert mock_sftp.get.call_count == 2
+
 
 class TestProcessSFTPCommand:
     """Tests for the process_sftp CLI command."""
