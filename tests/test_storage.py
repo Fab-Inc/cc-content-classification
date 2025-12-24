@@ -4,10 +4,12 @@ from pathlib import Path
 from unittest.mock import MagicMock, patch
 
 from cc_content_classification.storage import (
+    _upload_worker,
     blob_exists,
     get_bucket,
     get_gcs_client,
     iter_local_files,
+    list_existing_blobs,
     upload_directory_to_gcs,
     upload_file_to_gcs,
 )
@@ -128,6 +130,92 @@ class TestBlobExists:
         assert result is False
 
 
+class TestListExistingBlobs:
+    """Tests for list_existing_blobs function."""
+
+    def test_returns_set_of_blob_names(self):
+        """Test returns a set of blob names."""
+        mock_bucket = MagicMock()
+        mock_blob1 = MagicMock()
+        mock_blob1.name = "file1.txt"
+        mock_blob2 = MagicMock()
+        mock_blob2.name = "file2.txt"
+        mock_bucket.list_blobs.return_value = [mock_blob1, mock_blob2]
+
+        result = list_existing_blobs(mock_bucket)
+
+        assert result == {"file1.txt", "file2.txt"}
+        mock_bucket.list_blobs.assert_called_once_with(prefix=None)
+
+    def test_filters_by_prefix(self):
+        """Test filters blobs by prefix."""
+        mock_bucket = MagicMock()
+        mock_blob = MagicMock()
+        mock_blob.name = "my/prefix/file.txt"
+        mock_bucket.list_blobs.return_value = [mock_blob]
+
+        result = list_existing_blobs(mock_bucket, prefix="my/prefix")
+
+        assert result == {"my/prefix/file.txt"}
+        mock_bucket.list_blobs.assert_called_once_with(prefix="my/prefix")
+
+    def test_returns_empty_set_when_no_blobs(self):
+        """Test returns empty set when no blobs match."""
+        mock_bucket = MagicMock()
+        mock_bucket.list_blobs.return_value = []
+
+        result = list_existing_blobs(mock_bucket)
+
+        assert result == set()
+
+
+class TestUploadWorker:
+    """Tests for _upload_worker function."""
+
+    def test_successful_upload(self, tmp_path: Path):
+        """Test worker returns None error on successful upload."""
+        mock_bucket = MagicMock()
+        mock_blob = MagicMock()
+        mock_bucket.blob.return_value = mock_blob
+
+        local_file = tmp_path / "test.txt"
+        local_file.write_text("content")
+
+        task = {
+            "local_file": local_file,
+            "blob_name": "dest/test.txt",
+            "relative_path": "test.txt",
+        }
+
+        relative_path, error = _upload_worker(mock_bucket, task)
+
+        assert relative_path == "test.txt"
+        assert error is None
+        mock_bucket.blob.assert_called_once_with("dest/test.txt")
+        mock_blob.upload_from_filename.assert_called_once_with(str(local_file))
+
+    def test_failed_upload(self, tmp_path: Path):
+        """Test worker returns error message on failure."""
+        mock_bucket = MagicMock()
+        mock_blob = MagicMock()
+        mock_blob.upload_from_filename.side_effect = Exception("Network error")
+        mock_bucket.blob.return_value = mock_blob
+
+        local_file = tmp_path / "test.txt"
+        local_file.write_text("content")
+
+        task = {
+            "local_file": local_file,
+            "blob_name": "dest/test.txt",
+            "relative_path": "test.txt",
+        }
+
+        relative_path, error = _upload_worker(mock_bucket, task)
+
+        assert relative_path == "test.txt"
+        assert error == "Network error"
+
+
 class TestUploadFileToGcs:
     """Tests for upload_file_to_gcs function."""
 
@@ -192,8 +280,8 @@ class TestUploadDirectoryToGcs:
         mock_client = MagicMock()
         mock_bucket = MagicMock()
         mock_blob = MagicMock()
-        mock_blob.exists.return_value = False
         mock_bucket.blob.return_value = mock_blob
+        mock_bucket.list_blobs.return_value = []  # No existing blobs
         mock_client.bucket.return_value = mock_bucket
 
         result = upload_directory_to_gcs(tmp_path, "my-bucket", client=mock_client)
@@ -209,8 +297,8 @@ class TestUploadDirectoryToGcs:
         mock_client = MagicMock()
         mock_bucket = MagicMock()
         mock_blob = MagicMock()
-        mock_blob.exists.return_value = False
         mock_bucket.blob.return_value = mock_blob
+        mock_bucket.list_blobs.return_value = []
         mock_client.bucket.return_value = mock_bucket
 
         upload_directory_to_gcs(
@@ -226,8 +314,8 @@ class TestUploadDirectoryToGcs:
         mock_client = MagicMock()
         mock_bucket = MagicMock()
         mock_blob = MagicMock()
-        mock_blob.exists.return_value = False
         mock_bucket.blob.return_value = mock_blob
+        mock_bucket.list_blobs.return_value = []
         mock_client.bucket.return_value = mock_bucket
 
         upload_directory_to_gcs(
@@ -236,15 +324,17 @@ class TestUploadDirectoryToGcs:
 
         mock_bucket.blob.assert_called_with("my/prefix/file.txt")
 
-    def test_tracks_skipped_files(self, tmp_path: Path):
-        """Test skipped files are tracked."""
+    def test_tracks_skipped_files_via_batch_check(self, tmp_path: Path):
+        """Test skipped files are tracked via batch existence check."""
         (tmp_path / "file.txt").write_text("content")
 
         mock_client = MagicMock()
         mock_bucket = MagicMock()
         mock_blob = MagicMock()
-        mock_blob.exists.return_value = True
+        mock_blob.name = "file.txt"
         mock_bucket.blob.return_value = mock_blob
+        # Simulate that file already exists in bucket
+        mock_bucket.list_blobs.return_value = [mock_blob]
         mock_client.bucket.return_value = mock_bucket
 
         result = upload_directory_to_gcs(
@@ -262,9 +352,9 @@ class TestUploadDirectoryToGcs:
         mock_client = MagicMock()
         mock_bucket = MagicMock()
         mock_blob = MagicMock()
-        mock_blob.exists.return_value = False
         mock_blob.upload_from_filename.side_effect = Exception("Upload failed")
         mock_bucket.blob.return_value = mock_blob
+        mock_bucket.list_blobs.return_value = []
         mock_client.bucket.return_value = mock_bucket
 
         result = upload_directory_to_gcs(tmp_path, "my-bucket", client=mock_client)
@@ -281,8 +371,8 @@ class TestUploadDirectoryToGcs:
         mock_client = MagicMock()
         mock_bucket = MagicMock()
         mock_blob = MagicMock()
-        mock_blob.exists.return_value = False
         mock_bucket.blob.return_value = mock_blob
+        mock_bucket.list_blobs.return_value = []
         mock_client.bucket.return_value = mock_bucket
 
         result = upload_directory_to_gcs(tmp_path, "my-bucket", client=mock_client)
@@ -299,11 +389,89 @@ class TestUploadDirectoryToGcs:
         mock_client = MagicMock()
         mock_bucket = MagicMock()
         mock_blob = MagicMock()
-        mock_blob.exists.return_value = False
         mock_bucket.blob.return_value = mock_blob
+        mock_bucket.list_blobs.return_value = []
         mock_client.bucket.return_value = mock_bucket
         mock_get_client.return_value = mock_client
 
         upload_directory_to_gcs(tmp_path, "my-bucket", project="my-project")
 
         mock_get_client.assert_called_once_with(project="my-project")
+
+    def test_concurrent_uploads_with_max_workers(self, tmp_path: Path):
+        """Test concurrent uploads work with max_workers > 1."""
+        for i in range(5):
+            (tmp_path / f"file{i}.txt").write_text(f"content{i}")
+
+        mock_client = MagicMock()
+        mock_bucket = MagicMock()
+        mock_blob = MagicMock()
+        mock_bucket.blob.return_value = mock_blob
+        mock_bucket.list_blobs.return_value = []
+        mock_client.bucket.return_value = mock_bucket
+
+        result = upload_directory_to_gcs(
+            tmp_path, "my-bucket", client=mock_client, max_workers=4
+        )
+
+        assert len(result["uploaded"]) == 5
+        assert len(result["skipped"]) == 0
+        assert len(result["failed"]) == 0
+
+    def test_skips_existing_blobs_with_prefix(self, tmp_path: Path):
+        """Test that existing blobs with prefix are correctly skipped."""
+        (tmp_path / "file1.txt").write_text("content1")
+        (tmp_path / "file2.txt").write_text("content2")
+
+        mock_client = MagicMock()
+        mock_bucket = MagicMock()
+        mock_blob = MagicMock()
+        mock_bucket.blob.return_value = mock_blob
+        # Only file1 exists in bucket
+        existing_blob = MagicMock()
+        existing_blob.name = "my/prefix/file1.txt"
+        mock_bucket.list_blobs.return_value = [existing_blob]
+        mock_client.bucket.return_value = mock_bucket
+
+        result = upload_directory_to_gcs(
+            tmp_path,
+            "my-bucket",
+            prefix="my/prefix",
+            overwrite=False,
+            client=mock_client,
+        )
+
+        assert len(result["uploaded"]) == 1
+        assert len(result["skipped"]) == 1
+        assert "file1.txt" in result["skipped"]
+        assert "file2.txt" in result["uploaded"]
+
+    def test_overwrite_skips_batch_check(self, tmp_path: Path):
+        """Test that overwrite=True uploads all files without checking existence."""
+        (tmp_path / "file.txt").write_text("content")
+
+        mock_client = MagicMock()
+        mock_bucket = MagicMock()
+        mock_blob = MagicMock()
+        mock_bucket.blob.return_value = mock_blob
+        mock_client.bucket.return_value = mock_bucket
+
+        result = upload_directory_to_gcs(
+            tmp_path, "my-bucket", overwrite=True, client=mock_client
+        )
+
+        # list_blobs should not be called when overwrite=True
+        mock_bucket.list_blobs.assert_not_called()
+        assert len(result["uploaded"]) == 1
+
+    def test_empty_directory_returns_empty_results(self, tmp_path: Path):
+        """Test empty directory returns empty results."""
+        mock_client = MagicMock()
+        mock_bucket = MagicMock()
+        mock_client.bucket.return_value = mock_bucket
+
+        result = upload_directory_to_gcs(tmp_path, "my-bucket", client=mock_client)
+
+        assert result["uploaded"] == ()
+        assert result["skipped"] == ()
+        assert result["failed"] == ()

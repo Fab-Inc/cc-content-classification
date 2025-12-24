@@ -64,6 +64,10 @@ def upload_gcs(
         bool,
         typer.Option(help="Skip uploading ZIP files"),
     ] = True,
+    max_workers: Annotated[
+        int,
+        typer.Option(help="Number of concurrent upload threads (default: 4)"),
+    ] = 4,
 ) -> None:
     """Upload files to Google Cloud Storage."""
     from cc_content_classification.storage import upload_directory_to_gcs
@@ -74,6 +78,7 @@ def upload_gcs(
 
     typer.echo(f"Uploading {local_path} to gs://{bucket}/{prefix}")
     typer.echo(f"Overwrite existing: {overwrite}")
+    typer.echo(f"Concurrent uploads: {max_workers}")
     if skip_zip:
         typer.echo("Skipping ZIP files")
 
@@ -88,6 +93,7 @@ def upload_gcs(
             project=project,
             show_progress=True,
             skip_extensions=skip_extensions,
+            max_workers=max_workers,
         )
 
         typer.echo("Upload complete:")
