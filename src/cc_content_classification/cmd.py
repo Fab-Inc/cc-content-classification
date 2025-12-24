@@ -307,9 +307,11 @@ def process_content(
                     )
 
         urls_df = pd.DataFrame(urls_data)
-        # ensure duplicates is nullable string type
+        # Ensure consistent nullable string types for columns that may be all None
         if not urls_df.empty:
-            urls_df["duplicates"] = urls_df["duplicates"].astype("string")
+            for col in ["duplicates", "local_path", "file_ext", "content_category"]:
+                if col in urls_df.columns:
+                    urls_df[col] = urls_df[col].astype("string")
         urls_parquet = output_base.with_suffix(".urls.parquet")
         urls_df.to_parquet(urls_parquet, engine="pyarrow", index=False)
         typer.echo(f"  Saved URLs to {urls_parquet}")
@@ -415,11 +417,21 @@ def process_sftp(
             output_base = output_dir / folder_name
 
             metadata_df = pd.DataFrame(metadata_records)
+            # Ensure consistent nullable string types
+            if not metadata_df.empty:
+                for col in ["content_category", "matched_text"]:
+                    if col in metadata_df.columns:
+                        metadata_df[col] = metadata_df[col].astype("string")
             metadata_parquet = output_base.with_suffix(".metadata.parquet")
             metadata_df.to_parquet(metadata_parquet, engine="pyarrow", index=False)
             typer.echo(f"  Saved metadata to {metadata_parquet}")
 
             urls_df = pd.DataFrame(url_records)
+            # Ensure consistent nullable string types for columns that may be all None
+            if not urls_df.empty:
+                for col in ["duplicates", "local_path", "file_ext", "content_category"]:
+                    if col in urls_df.columns:
+                        urls_df[col] = urls_df[col].astype("string")
             urls_parquet = output_base.with_suffix(".urls.parquet")
             urls_df.to_parquet(urls_parquet, engine="pyarrow", index=False)
             typer.echo(f"  Saved URLs to {urls_parquet}")
