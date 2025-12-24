@@ -332,6 +332,17 @@ def process_sftp(
     threshold: Annotated[
         int, typer.Option(help="Fuzzy matching threshold (0-100)")
     ] = 95,
+    download: Annotated[
+        bool, typer.Option(help="Download files from SFTP server")
+    ] = False,
+    download_classified_only: Annotated[
+        bool,
+        typer.Option(help="Only download files that have a category classification"),
+    ] = True,
+    skip_existing: Annotated[
+        bool,
+        typer.Option(help="Skip downloading files that already exist locally"),
+    ] = False,
 ) -> None:
     """Process files on SFTP server for content classification.
 
@@ -354,13 +365,27 @@ def process_sftp(
     output_dir.mkdir(parents=True, exist_ok=True)
 
     typer.echo(f"Connecting to SFTP server {config['host']}...")
+    if download:
+        typer.echo(f"Download enabled (classified_only={download_classified_only})")
 
     try:
         with sftp_connection(config) as sftp:
             typer.echo(f"Listing files in {root_folder}...")
 
+            def progress_cb(msg: str) -> None:
+                typer.echo(f"    {msg}")
+
             metadata_records, url_records = process_sftp_folder(
-                sftp, root_folder, config["host"], categories, threshold
+                sftp,
+                root_folder,
+                config["host"],
+                categories,
+                threshold,
+                download=download,
+                output_dir=output_dir if download else None,
+                download_classified_only=download_classified_only,
+                skip_existing=skip_existing,
+                progress_callback=progress_cb if download else None,
             )
 
             typer.echo(f"  Found {len(metadata_records)} files")

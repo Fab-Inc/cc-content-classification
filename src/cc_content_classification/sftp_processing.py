@@ -4,14 +4,14 @@ import hashlib
 import os
 import stat
 from collections import deque
-from collections.abc import Generator
+from collections.abc import Callable, Generator
 from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TypedDict
 
 import paramiko
-from rapidfuzz.fuzz import token_set_ratio
+from rapidfuzz.fuzz import partial_ratio
 
 
 class SFTPConfig(TypedDict):
@@ -228,23 +228,28 @@ def list_files_recursive(
                 )
 
 
-def build_classification_text(sftp_file: SFTPFile) -> str:
+def build_classification_text(sftp_file: SFTPFile, root_folder: str = "") -> str:
     """Build the text string to use for fuzzy classification.
 
-    Combines parent folder names and file name into a single
+    Combines root folder name, parent folder names and file name into a single
     lowercase string for matching.
 
     Args:
         sftp_file: The file to build classification text for
+        root_folder: Root folder name (e.g., "african_storybooks")
 
     Returns:
         Lowercase string combining folder names and file name
 
     Example:
-        For file at "math/grade1/lesson_plan.pdf":
-        Returns "math grade1 lesson_plan.pdf"
+        For file at "math/grade1/lesson_plan.pdf" in root "african_storybooks":
+        Returns "african_storybooks math grade1 lesson_plan.pdf"
     """
-    parts = sftp_file.parent_folders + [sftp_file.file_name]
+    parts = []
+    if root_folder:
+        parts.append(root_folder)
+    parts.extend(sftp_file.parent_folders)
+    parts.append(sftp_file.file_name)
     return " ".join(parts).lower()
 
 
@@ -252,16 +257,18 @@ def classify_sftp_file(
     sftp_file: SFTPFile,
     categories: list[str],
     threshold: int = 95,
+    root_folder: str = "",
 ) -> tuple[str | None, int, str | None, list[str]]:
-    """Classify a single file using fuzzy matching.
+    """Classify a single file using fuzzy partial matching.
 
-    Uses token_set_ratio from rapidfuzz to match the classification
-    text against each category.
+    Uses partial_ratio from rapidfuzz to find substring matches
+    between categories and the classification text.
 
     Args:
         sftp_file: File to classify
         categories: List of category strings to match against
         threshold: Minimum fuzzy match score (0-100)
+        root_folder: Root folder name to include in classification text
 
     Returns:
         Tuple of (category, score, matched_text, duplicate_categories):
@@ -270,7 +277,7 @@ def classify_sftp_file(
         - matched_text: The classification text that was matched
         - duplicate_categories: Other categories that also matched
     """
-    classification_text = build_classification_text(sftp_file)
+    classification_text = build_classification_text(sftp_file, root_folder)
 
     primary_category: str | None = None
     primary_score = 0
@@ -278,7 +285,14 @@ def classify_sftp_file(
     duplicates: list[str] = []
 
     for category in categories:
-        score = token_set_ratio(category.lower(), classification_text)
+        cat_lower = category.lower()
+        raw_score = partial_ratio(cat_lower, classification_text)
+
+        # Penalize if category is longer than the text (avoid short text false matches)
+        # e.g., partial_ratio("lesson plan", "lp") would be high but shouldn't match
+        len_ratio = min(1.0, len(classification_text) / len(cat_lower))
+        score = raw_score * len_ratio
+
         if score > threshold:
             if primary_category is None:
                 primary_category = category
@@ -290,12 +304,40 @@ def classify_sftp_file(
     return primary_category, primary_score, matched_text, duplicates
 
 
+def download_sftp_file(
+    sftp: paramiko.SFTPClient,
+    remote_path: str,
+    local_path: Path,
+) -> Path:
+    """Download a file from SFTP server.
+
+    Args:
+        sftp: Connected SFTP client
+        remote_path: Full path to file on SFTP server
+        local_path: Local path where file should be saved
+
+    Returns:
+        Path to downloaded file
+
+    Raises:
+        OSError: If download fails
+    """
+    local_path.parent.mkdir(parents=True, exist_ok=True)
+    sftp.get(remote_path, str(local_path))
+    return local_path
+
+
 def process_sftp_folder(
     sftp: paramiko.SFTPClient,
     root_folder: str,
     host: str,
     categories: list[str],
     threshold: int = 95,
+    download: bool = False,
+    output_dir: Path | None = None,
+    download_classified_only: bool = True,
+    skip_existing: bool = False,
+    progress_callback: Callable[[str], None] | None = None,
 ) -> tuple[list[dict], list[dict]]:
     """Process an SFTP folder and return metadata and URL records.
 
@@ -305,6 +347,11 @@ def process_sftp_folder(
         host: SFTP host for building URL
         categories: Categories for classification
         threshold: Fuzzy matching threshold
+        download: Whether to download files
+        output_dir: Output directory for downloads (required if download=True)
+        download_classified_only: Only download files that have a category
+        skip_existing: Skip downloading files that already exist locally
+        progress_callback: Optional callback(msg) for progress updates
 
     Returns:
         Tuple of (metadata_records, url_records) as lists of dicts
@@ -313,10 +360,16 @@ def process_sftp_folder(
     url_records: list[dict] = []
 
     website = Path(root_folder).name
+    root_folder_clean = root_folder.rstrip("/")
 
-    for sftp_file in list_files_recursive(sftp, root_folder):
+    if download and output_dir is None:
+        raise ValueError("output_dir is required when download=True")
+
+    files_list = list(list_files_recursive(sftp, root_folder))
+
+    for sftp_file in files_list:
         category, score, matched_text, duplicates = classify_sftp_file(
-            sftp_file, categories, threshold
+            sftp_file, categories, threshold, root_folder=website
         )
 
         metadata_records.append(
@@ -333,6 +386,31 @@ def process_sftp_folder(
             }
         )
 
+        local_path_str: str | None = None
+
+        if download and output_dir:
+            should_download = category is not None or not download_classified_only
+
+            if should_download:
+                remote_path = f"{root_folder_clean}/{sftp_file.relative_path}"
+                resource_dir = output_dir / "resources" / website
+                local_file = resource_dir / sftp_file.relative_path
+
+                if skip_existing and local_file.exists():
+                    local_path_str = str(local_file.relative_to(output_dir))
+                    if progress_callback:
+                        progress_callback(f"Skipped (exists): {sftp_file.file_name}")
+                else:
+                    try:
+                        download_sftp_file(sftp, remote_path, local_file)
+                        local_path_str = str(local_file.relative_to(output_dir))
+                        if progress_callback:
+                            progress_callback(f"Downloaded: {sftp_file.file_name}")
+                    except OSError as e:
+                        if progress_callback:
+                            msg = f"Failed to download {sftp_file.file_name}: {e}"
+                            progress_callback(msg)
+
         url_records.append(
             {
                 "_id": sftp_file.file_id,
@@ -341,7 +419,7 @@ def process_sftp_folder(
                 "file_ext": sftp_file.file_ext,
                 "content_category": category,
                 "duplicates": ",".join(duplicates) if duplicates else None,
-                "local_path": None,
+                "local_path": local_path_str,
             }
         )
 

@@ -50,6 +50,7 @@ class TestGetSFTPConfigFromEnv:
         monkeypatch.setenv("SFTP_USER", "testuser")
         monkeypatch.setenv("SFTP_KEY_PATH", "/path/to/key")
         monkeypatch.setenv("SFTP_KEY_PASSPHRASE", "keypass")
+        monkeypatch.delenv("SFTP_PASSWORD", raising=False)
 
         config = get_sftp_config_from_env()
 
@@ -401,6 +402,115 @@ class TestProcessSFTPFolder:
         assert urls[0]["_id"] is not None
         assert "sftp://" in urls[0]["url"]
         assert urls[0]["file_ext"] == "pdf"
+
+    def test_skip_existing_skips_when_file_exists(self, tmp_path: Path):
+        """Test that skip_existing=True skips download when file exists locally."""
+        mock_sftp = MagicMock()
+
+        file_entry = MagicMock()
+        file_entry.filename = "lesson_plan.pdf"
+        file_entry.st_mode = stat.S_IFREG
+
+        mock_sftp.listdir_attr.return_value = [file_entry]
+
+        # Create the local file that should be skipped
+        resource_dir = tmp_path / "resources" / "website"
+        resource_dir.mkdir(parents=True)
+        existing_file = resource_dir / "lesson_plan.pdf"
+        existing_file.write_text("existing content")
+
+        progress_messages = []
+
+        def capture_progress(msg: str) -> None:
+            progress_messages.append(msg)
+
+        metadata, urls = process_sftp_folder(
+            mock_sftp,
+            "/website",
+            "sftp.example.com",
+            ["lesson plan"],
+            threshold=70,
+            download=True,
+            output_dir=tmp_path,
+            download_classified_only=False,
+            skip_existing=True,
+            progress_callback=capture_progress,
+        )
+
+        # Should NOT have called sftp.get (the download function)
+        mock_sftp.get.assert_not_called()
+
+        # Should have reported skip message
+        assert any("Skipped (exists)" in msg for msg in progress_messages)
+
+        # local_path should still be populated
+        assert urls[0]["local_path"] is not None
+        assert "lesson_plan.pdf" in urls[0]["local_path"]
+
+    def test_skip_existing_downloads_when_file_missing(self, tmp_path: Path):
+        """Test that skip_existing=True still downloads when file doesn't exist."""
+        mock_sftp = MagicMock()
+
+        file_entry = MagicMock()
+        file_entry.filename = "lesson_plan.pdf"
+        file_entry.st_mode = stat.S_IFREG
+
+        mock_sftp.listdir_attr.return_value = [file_entry]
+
+        progress_messages = []
+
+        def capture_progress(msg: str) -> None:
+            progress_messages.append(msg)
+
+        metadata, urls = process_sftp_folder(
+            mock_sftp,
+            "/website",
+            "sftp.example.com",
+            ["lesson plan"],
+            threshold=70,
+            download=True,
+            output_dir=tmp_path,
+            download_classified_only=False,
+            skip_existing=True,
+            progress_callback=capture_progress,
+        )
+
+        # Should have called sftp.get (the download function)
+        mock_sftp.get.assert_called_once()
+
+        # Should have reported download message
+        assert any("Downloaded" in msg for msg in progress_messages)
+
+    def test_skip_existing_false_downloads_even_when_exists(self, tmp_path: Path):
+        """Test that skip_existing=False downloads even when file exists."""
+        mock_sftp = MagicMock()
+
+        file_entry = MagicMock()
+        file_entry.filename = "lesson_plan.pdf"
+        file_entry.st_mode = stat.S_IFREG
+
+        mock_sftp.listdir_attr.return_value = [file_entry]
+
+        # Create the local file
+        resource_dir = tmp_path / "resources" / "website"
+        resource_dir.mkdir(parents=True)
+        existing_file = resource_dir / "lesson_plan.pdf"
+        existing_file.write_text("existing content")
+
+        metadata, urls = process_sftp_folder(
+            mock_sftp,
+            "/website",
+            "sftp.example.com",
+            ["lesson plan"],
+            threshold=70,
+            download=True,
+            output_dir=tmp_path,
+            download_classified_only=False,
+            skip_existing=False,
+        )
+
+        # Should have called sftp.get even though file exists
+        mock_sftp.get.assert_called_once()
 
 
 class TestProcessSFTPCommand:
