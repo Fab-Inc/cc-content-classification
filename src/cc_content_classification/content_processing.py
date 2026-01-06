@@ -77,8 +77,9 @@ def get_storage_url(content):
     for key, value in content.items():
         key_lower = key.lower()
         if key_lower.startswith(("storage", "resource")):
-            # Skip "Failed" flag fields and "resources" (handled separately)
-            if key_lower.endswith("failed") or key == "resources":
+            # Skip "Failed" flag fields, "resources" (handled separately),
+            # and "Type" fields (e.g., resourceType contains "pdf" not a URL)
+            if key_lower.endswith(("failed", "type")) or key == "resources":
                 continue
             urls.extend(_extract_urls_from_value(value))
 
