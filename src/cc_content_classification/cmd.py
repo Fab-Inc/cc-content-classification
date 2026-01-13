@@ -70,7 +70,23 @@ def upload_gcs(
         typer.Option(help="Number of concurrent upload threads (default: 4)"),
     ] = 4,
 ) -> None:
-    """Upload files to Google Cloud Storage."""
+    """Upload files to Google Cloud Storage.
+
+    Archives are automatically skipped (they should be deleted after extraction).
+
+    Examples:
+
+        # Upload all files to GCS
+        cc-content-classification upload-gcs data/processed my-bucket
+
+        # Upload only PDFs and DOCX files
+        cc-content-classification upload-gcs data/processed my-bucket \\
+            --extensions pdf --extensions docx
+
+        # Upload with a prefix path in the bucket
+        cc-content-classification upload-gcs data/processed my-bucket \\
+            --prefix results/2024
+    """
     from cc_content_classification.storage import upload_directory_to_gcs
 
     if not local_path.exists():
@@ -173,7 +189,33 @@ def process_content(
         typer.Option(help="Archive extensions to unpack (without dots)"),
     ] = list(DEFAULT_ARCHIVE_EXTENSIONS),
 ) -> None:
-    """Process JSONL files for content matching and classification."""
+    """Process JSONL files for content matching and classification.
+
+    Classifies content using fuzzy matching against category keywords,
+    optionally downloads resources from Azure Blob Storage, and outputs
+    metadata and URL parquet files.
+
+    Examples:
+
+        # Process a single file (no download)
+        cc-content-classification process-content data/databases/db1.jsonl
+
+        # Process all files with download enabled
+        cc-content-classification process-content --all --download
+
+        # Download only PDFs (default: pdf, docx, txt)
+        cc-content-classification process-content --all --download \\
+            --extensions pdf
+
+        # Download PDFs and DOCX, also unpack ZIP and 7z archives
+        cc-content-classification process-content --all --download \\
+            --extensions pdf --extensions docx \\
+            --archive-extensions zip --archive-extensions 7z
+
+        # Disable archive unpacking (only download direct files)
+        cc-content-classification process-content --all --download \\
+            --no-unpack-archives
+    """
     if all:
         jsonl_files = list(data_dir.glob("*.jsonl"))
         if not jsonl_files:
@@ -274,7 +316,7 @@ def process_content(
                                         {
                                             "_id": _id,
                                             "url": url,
-                                            "is_zip": True,
+                                            "is_archive": True,
                                             "file_ext": get_url_extension(url) or "zip",
                                             "content_category": category,
                                             "duplicates": ",".join(duplicates)
@@ -310,7 +352,7 @@ def process_content(
                                         {
                                             "_id": _id,
                                             "url": url,
-                                            "is_zip": True,
+                                            "is_archive": True,
                                             "file_ext": file_ext,
                                             "content_category": category,
                                             "duplicates": ",".join(duplicates)
@@ -336,7 +378,7 @@ def process_content(
                                 {
                                     "_id": _id,
                                     "url": url,
-                                    "is_zip": False,
+                                    "is_archive": False,
                                     "file_ext": file_ext,
                                     "content_category": category,
                                     "duplicates": ",".join(duplicates)
@@ -353,7 +395,7 @@ def process_content(
                             {
                                 "_id": _id,
                                 "url": url,
-                                "is_zip": is_archive,
+                                "is_archive": is_archive,
                                 "file_ext": file_ext,
                                 "content_category": category,
                                 "duplicates": ",".join(duplicates)
@@ -368,7 +410,7 @@ def process_content(
                         {
                             "_id": _id,
                             "url": url,
-                            "is_zip": is_archive,
+                            "is_archive": is_archive,
                             "file_ext": file_ext,
                             "content_category": category,
                             "duplicates": ",".join(duplicates) if duplicates else None,
