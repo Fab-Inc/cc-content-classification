@@ -23,6 +23,13 @@ from cc_content_classification.content_processing import (
     list_members_by_extension,
     process_jsonl_file,
 )
+from cc_content_classification.storage import get_bucket, get_gcs_client
+from cc_content_classification.transfer import (
+    filter_urls_parquet,
+    generate_gcloud_commands,
+    generate_sts_manifest,
+    upload_from_parquet,
+)
 
 app = typer.Typer(chain=True)
 
@@ -169,13 +176,13 @@ def process_content(
     threshold: Annotated[
         int, typer.Option(help="Fuzzy matching threshold (0-100)")
     ] = 95,
-    download: Annotated[
-        bool, typer.Option(help="Download resources from Azure Blob Storage")
-    ] = False,
-    download_classified_only: Annotated[
+    download_all: Annotated[
         bool,
-        typer.Option(help="Only download resources for classified content"),
-    ] = True,
+        typer.Option(
+            "--download-all",
+            help="Download all filtered files (not just archives for processing)",
+        ),
+    ] = False,
     extensions: Annotated[
         list[str],
         typer.Option(help="File extensions to download/extract (without dots)"),
@@ -192,29 +199,28 @@ def process_content(
     """Process JSONL files for content matching and classification.
 
     Classifies content using fuzzy matching against category keywords,
-    optionally downloads resources from Azure Blob Storage, and outputs
+    downloads and extracts archives from Azure Blob Storage, and outputs
     metadata and URL parquet files.
+
+    By default, only archives (ZIP files) are downloaded and extracted.
+    Use --download-all to also download non-archive files.
 
     Examples:
 
-        # Process a single file (no download)
+        # Process a single file (extracts archives only)
         cc-content-classification process-content data/databases/db1.jsonl
 
-        # Process all files with download enabled
-        cc-content-classification process-content --all --download
+        # Process all files (extracts archives only)
+        cc-content-classification process-content --all
 
-        # Download only PDFs (default: pdf, docx, txt)
-        cc-content-classification process-content --all --download \\
-            --extensions pdf
+        # Download ALL filtered files (not just archives)
+        cc-content-classification process-content --all --download-all
 
-        # Download PDFs and DOCX, also unpack ZIP and 7z archives
-        cc-content-classification process-content --all --download \\
-            --extensions pdf --extensions docx \\
-            --archive-extensions zip --archive-extensions 7z
+        # Extract only PDFs from archives (default: pdf, docx, txt)
+        cc-content-classification process-content --all --extensions pdf
 
-        # Disable archive unpacking (only download direct files)
-        cc-content-classification process-content --all --download \\
-            --no-unpack-archives
+        # Disable archive processing entirely
+        cc-content-classification process-content --all --no-unpack-archives
     """
     if all:
         jsonl_files = list(data_dir.glob("*.jsonl"))
@@ -230,7 +236,7 @@ def process_content(
     output_dir.mkdir(parents=True, exist_ok=True)
 
     azure_client = None
-    if download:
+    if unpack_archives or download_all:
         azure_storage_key = os.getenv("AZURE_STORAGE_KEY")
         if not azure_storage_key:
             typer.echo(
@@ -279,22 +285,22 @@ def process_content(
 
                 # Check if URL should be downloaded:
                 # - Must be an Azure blob URL
-                # - If archive: only download if unpack_archives is True
-                # - Otherwise: must have an allowed extension
+                # - Archives: download if unpack_archives is True
+                # - Non-archives: download only if download_all is True
                 is_archive = is_archive_url(url, archive_ext_tuple)
-                if is_archive:
-                    should_download_url = unpack_archives and is_azure_blob_url(url)
-                else:
-                    should_download_url = has_allowed_extension(
-                        url, ext_tuple
-                    ) and is_azure_blob_url(url)
+                is_azure = is_azure_blob_url(url)
 
-                if (
-                    download
-                    and azure_client
-                    and not (download_classified_only and not category)
-                    and should_download_url
-                ):
+                if is_archive:
+                    # Archives: download for extraction if unpack_archives enabled
+                    should_download_url = unpack_archives and is_azure
+                elif download_all:
+                    # Non-archives: only if download_all flag set
+                    has_ext = has_allowed_extension(url, ext_tuple)
+                    should_download_url = has_ext and is_azure
+                else:
+                    should_download_url = False
+
+                if azure_client and should_download_url:
                     try:
                         resource_folder = output_dir / "resources" / jsonl_file.stem
                         resource_folder.mkdir(parents=True, exist_ok=True)
@@ -425,6 +431,153 @@ def process_content(
         urls_parquet = output_base.with_suffix(".urls.parquet")
         urls_df.to_parquet(urls_parquet, engine="pyarrow", index=False)
         typer.echo(f"  Saved URLs to {urls_parquet}")
+
+
+@app.command()
+def transfer(
+    parquet_files: Annotated[
+        list[Path],
+        typer.Argument(help="One or more .urls.parquet files to process"),
+    ],
+    gcs_bucket: Annotated[
+        str,
+        typer.Option("--gcs-bucket", "-b", help="Target GCS bucket name"),
+    ],
+    output_dir: Annotated[
+        Path,
+        typer.Option(
+            "--output-dir", "-o", help="Base directory for resolving local_path"
+        ),
+    ],
+    extensions: Annotated[
+        list[str],
+        typer.Option("--ext", "-e", help="File extensions to include (without dots)"),
+    ] = list(DEFAULT_EXTENSIONS),
+    gcs_project: Annotated[
+        str | None,
+        typer.Option("--gcs-project", help="GCP project ID"),
+    ] = None,
+    gcs_prefix: Annotated[
+        str,
+        typer.Option("--gcs-prefix", help="Prefix for uploaded files in GCS"),
+    ] = "",
+    manifest_only: Annotated[
+        bool,
+        typer.Option("--manifest-only", help="Only generate manifests, skip upload"),
+    ] = False,
+    manifest_dir: Annotated[
+        Path,
+        typer.Option("--manifest-dir", help="Directory for manifest files"),
+    ] = Path("./manifests"),
+    overwrite: Annotated[
+        bool,
+        typer.Option("--overwrite", help="Overwrite existing files in GCS"),
+    ] = False,
+    max_workers: Annotated[
+        int,
+        typer.Option("--workers", "-w", help="Number of parallel upload workers"),
+    ] = 4,
+) -> None:
+    """Transfer files to GCS and generate STS manifests.
+
+    Reads URLs parquet files and:
+    1. Batch uploads local files (where local_path exists) to GCS
+    2. Generates STS manifest CSVs for Azure-only URLs
+    3. Prints gcloud commands for STS transfers
+
+    Examples:
+
+        # Upload local files and generate manifests
+        cc-content-classification transfer \\
+            data/processed/urls/*.parquet \\
+            --gcs-bucket my-bucket \\
+            --output-dir data/processed
+
+        # Generate manifests only (no upload)
+        cc-content-classification transfer \\
+            data/processed/urls/db.urls.parquet \\
+            --gcs-bucket my-bucket \\
+            --output-dir data/processed \\
+            --manifest-only
+
+        # Only transfer PDFs
+        cc-content-classification transfer \\
+            data/processed/urls/*.parquet \\
+            --gcs-bucket my-bucket \\
+            --output-dir data/processed \\
+            --ext pdf
+    """
+    ext_tuple = tuple(ext.lower().lstrip(".") for ext in extensions)
+
+    all_uploaded: list[str] = []
+    all_skipped: list[str] = []
+    all_failed: list[tuple[str, str]] = []
+    all_manifests: dict[str, Path] = {}
+
+    # Initialize GCS client if uploading
+    bucket = None
+    if not manifest_only:
+        gcs_client = get_gcs_client(project=gcs_project)
+        bucket = get_bucket(gcs_client, gcs_bucket)
+
+    for parquet_file in parquet_files:
+        if not parquet_file.exists():
+            typer.echo(f"Warning: {parquet_file} not found, skipping", err=True)
+            continue
+
+        typer.echo(f"Processing {parquet_file.name}...")
+        df = pd.read_parquet(parquet_file)
+
+        local_files, azure_only = filter_urls_parquet(df, ext_tuple)
+
+        # Batch upload local files
+        if not manifest_only and not local_files.empty and bucket is not None:
+            result = upload_from_parquet(
+                local_files,
+                output_dir,
+                bucket,
+                gcs_prefix,
+                overwrite,
+                max_workers,
+            )
+            all_uploaded.extend(result["uploaded"])
+            all_skipped.extend(result["skipped"])
+            all_failed.extend(result["failed"])
+            typer.echo(
+                f"  Uploaded: {len(result['uploaded'])}, "
+                f"Skipped: {len(result['skipped'])}, "
+                f"Failed: {len(result['failed'])}"
+            )
+
+        # Generate manifest for Azure-only URLs
+        if not azure_only.empty:
+            base_name = parquet_file.stem.replace(".urls", "")
+            manifests = generate_sts_manifest(azure_only, manifest_dir, base_name)
+            all_manifests.update(manifests)
+            typer.echo(f"  Generated {len(manifests)} manifest(s)")
+
+    # Summary
+    typer.echo("\n--- Summary ---")
+    if not manifest_only:
+        typer.echo(f"Uploaded: {len(all_uploaded)}")
+        typer.echo(f"Skipped: {len(all_skipped)}")
+        typer.echo(f"Failed: {len(all_failed)}")
+
+        if all_failed:
+            typer.echo("\nFailed uploads:")
+            for path, error in all_failed[:10]:
+                typer.echo(f"  {path}: {error}")
+            if len(all_failed) > 10:
+                typer.echo(f"  ... and {len(all_failed) - 10} more")
+
+    if all_manifests:
+        typer.echo(f"\nManifests generated in {manifest_dir}:")
+        for container, path in all_manifests.items():
+            typer.echo(f"  {container}: {path}")
+
+        typer.echo("\n--- gcloud Commands ---")
+        for cmd in generate_gcloud_commands(all_manifests, gcs_bucket):
+            typer.echo(cmd)
 
 
 if __name__ == "__main__":
