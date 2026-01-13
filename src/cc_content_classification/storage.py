@@ -132,6 +132,7 @@ def upload_directory_to_gcs(
     client: storage.Client | None = None,
     show_progress: bool = False,
     skip_extensions: tuple[str, ...] | None = None,
+    include_extensions: tuple[str, ...] | None = None,
     max_workers: int = 1,
 ) -> UploadResult:
     """Upload a directory or file to GCS with optional concurrent uploads.
@@ -145,6 +146,8 @@ def upload_directory_to_gcs(
         client: Optional GCS client (creates new one if not provided)
         show_progress: If True, display a progress bar
         skip_extensions: File extensions to skip (e.g., (".zip", ".tar"))
+        include_extensions: If provided, only upload files with these extensions
+            (without dots, e.g., ("pdf", "docx"))
         max_workers: Number of concurrent upload threads (default 1 for sequential)
 
     Returns:
@@ -169,8 +172,15 @@ def upload_directory_to_gcs(
     # Build upload tasks and filter by extension
     tasks: list[_UploadTask] = []
     for file_path in files:
+        ext = file_path.suffix.lower().lstrip(".")
+
         # Skip files with filtered extensions
         if skip_extensions and file_path.suffix.lower() in skip_extensions:
+            skipped.append(str(file_path.relative_to(base_path)))
+            continue
+
+        # Skip if include list specified and extension not in it
+        if include_extensions and ext not in include_extensions:
             skipped.append(str(file_path.relative_to(base_path)))
             continue
 

@@ -475,3 +475,77 @@ class TestUploadDirectoryToGcs:
         assert result["uploaded"] == ()
         assert result["skipped"] == ()
         assert result["failed"] == ()
+
+    def test_filters_by_include_extensions(self, tmp_path: Path):
+        """Test only files with specified extensions are uploaded."""
+        (tmp_path / "file.pdf").write_text("pdf")
+        (tmp_path / "file.docx").write_text("docx")
+        (tmp_path / "file.png").write_text("png")
+
+        mock_client = MagicMock()
+        mock_bucket = MagicMock()
+        mock_blob = MagicMock()
+        mock_bucket.blob.return_value = mock_blob
+        mock_bucket.list_blobs.return_value = []
+        mock_client.bucket.return_value = mock_bucket
+
+        result = upload_directory_to_gcs(
+            tmp_path,
+            "my-bucket",
+            include_extensions=("pdf", "docx"),
+            client=mock_client,
+        )
+
+        assert len(result["uploaded"]) == 2
+        assert len(result["skipped"]) == 1  # png skipped
+        assert "file.png" in result["skipped"]
+
+    def test_include_extensions_case_insensitive(self, tmp_path: Path):
+        """Test include_extensions matching is case-insensitive."""
+        (tmp_path / "file.PDF").write_text("pdf")
+        (tmp_path / "file.Docx").write_text("docx")
+
+        mock_client = MagicMock()
+        mock_bucket = MagicMock()
+        mock_blob = MagicMock()
+        mock_bucket.blob.return_value = mock_blob
+        mock_bucket.list_blobs.return_value = []
+        mock_client.bucket.return_value = mock_bucket
+
+        result = upload_directory_to_gcs(
+            tmp_path,
+            "my-bucket",
+            include_extensions=("pdf", "docx"),
+            client=mock_client,
+        )
+
+        assert len(result["uploaded"]) == 2
+        assert len(result["skipped"]) == 0
+
+    def test_skip_and_include_extensions_combined(self, tmp_path: Path):
+        """Test skip_extensions and include_extensions work together."""
+        (tmp_path / "file.pdf").write_text("pdf")
+        (tmp_path / "file.zip").write_text("zip")
+        (tmp_path / "file.png").write_text("png")
+
+        mock_client = MagicMock()
+        mock_bucket = MagicMock()
+        mock_blob = MagicMock()
+        mock_bucket.blob.return_value = mock_blob
+        mock_bucket.list_blobs.return_value = []
+        mock_client.bucket.return_value = mock_bucket
+
+        result = upload_directory_to_gcs(
+            tmp_path,
+            "my-bucket",
+            skip_extensions=(".zip",),
+            include_extensions=("pdf", "png"),
+            client=mock_client,
+        )
+
+        # zip is skipped by skip_extensions
+        # png is allowed by include_extensions
+        # pdf is allowed by include_extensions
+        assert len(result["uploaded"]) == 2
+        assert len(result["skipped"]) == 1
+        assert "file.zip" in result["skipped"]

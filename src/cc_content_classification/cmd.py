@@ -3,7 +3,6 @@
 import os
 from pathlib import Path
 from typing import Annotated
-from urllib.parse import urlparse
 from zipfile import ZipFile
 
 import pandas as pd
@@ -11,15 +10,17 @@ import typer
 from cloudpathlib import AzureBlobClient
 
 from cc_content_classification.content_processing import (
+    DEFAULT_ARCHIVE_EXTENSIONS,
+    DEFAULT_EXTENSIONS,
     create_metadata_records,
     download_resource,
     extract_member_safe,
     get_storage_url,
+    get_url_extension,
+    has_allowed_extension,
+    is_archive_url,
     is_azure_blob_url,
-    is_pdf_url,
-    is_zip_url,
-    list_all_members,
-    list_pdf_members,
+    list_members_by_extension,
     process_jsonl_file,
 )
 
@@ -60,10 +61,10 @@ def upload_gcs(
         str | None,
         typer.Option(help="GCP project ID (uses GOOGLE_CLOUD_PROJECT if not set)"),
     ] = None,
-    skip_zip: Annotated[
-        bool,
-        typer.Option(help="Skip uploading ZIP files"),
-    ] = True,
+    extensions: Annotated[
+        list[str] | None,
+        typer.Option(help="Only upload files with these extensions (without dots)"),
+    ] = None,
     max_workers: Annotated[
         int,
         typer.Option(help="Number of concurrent upload threads (default: 4)"),
@@ -79,10 +80,17 @@ def upload_gcs(
     typer.echo(f"Uploading {local_path} to gs://{bucket}/{prefix}")
     typer.echo(f"Overwrite existing: {overwrite}")
     typer.echo(f"Concurrent uploads: {max_workers}")
-    if skip_zip:
-        typer.echo("Skipping ZIP files")
 
-    skip_extensions = (".zip",) if skip_zip else None
+    # Archives are never uploaded (they should be deleted after extraction)
+    skip_extensions = tuple(f".{ext}" for ext in DEFAULT_ARCHIVE_EXTENSIONS)
+    typer.echo(f"Skipping archive extensions: {skip_extensions}")
+
+    # Convert extensions to tuple if provided
+    include_extensions = (
+        tuple(ext.lower().lstrip(".") for ext in extensions) if extensions else None
+    )
+    if include_extensions:
+        typer.echo(f"Including only extensions: {include_extensions}")
 
     try:
         result = upload_directory_to_gcs(
@@ -93,6 +101,7 @@ def upload_gcs(
             project=project,
             show_progress=True,
             skip_extensions=skip_extensions,
+            include_extensions=include_extensions,
             max_workers=max_workers,
         )
 
@@ -151,10 +160,18 @@ def process_content(
         bool,
         typer.Option(help="Only download resources for classified content"),
     ] = True,
-    pdf_only: Annotated[
+    extensions: Annotated[
+        list[str],
+        typer.Option(help="File extensions to download/extract (without dots)"),
+    ] = list(DEFAULT_EXTENSIONS),
+    unpack_archives: Annotated[
         bool,
-        typer.Option("--pdf-only", help="Only download PDF files (skips non-PDFs)"),
-    ] = False,
+        typer.Option(help="Download and unpack archives, extracting matching files"),
+    ] = True,
+    archive_extensions: Annotated[
+        list[str],
+        typer.Option(help="Archive extensions to unpack (without dots)"),
+    ] = list(DEFAULT_ARCHIVE_EXTENSIONS),
 ) -> None:
     """Process JSONL files for content matching and classification."""
     if all:
@@ -204,6 +221,10 @@ def process_content(
         metadata_df.to_parquet(metadata_parquet, engine="pyarrow", index=False)
         typer.echo(f"  Saved metadata to {metadata_parquet}")
 
+        # Convert extensions lists to tuples for consistent use
+        ext_tuple = tuple(ext.lower().lstrip(".") for ext in extensions)
+        archive_ext_tuple = tuple(ext.lower().lstrip(".") for ext in archive_extensions)
+
         urls_data = []
         for _id, content in flat_content_dict.items():
             urls = get_storage_url(content)
@@ -216,10 +237,15 @@ def process_content(
 
                 # Check if URL should be downloaded:
                 # - Must be an Azure blob URL
-                # - If pdf_only, must be PDF or ZIP (may contain PDFs)
-                should_download_url = is_azure_blob_url(url) and (
-                    not pdf_only or is_zip_url(url) or is_pdf_url(url)
-                )
+                # - If archive: only download if unpack_archives is True
+                # - Otherwise: must have an allowed extension
+                is_archive = is_archive_url(url, archive_ext_tuple)
+                if is_archive:
+                    should_download_url = unpack_archives and is_azure_blob_url(url)
+                else:
+                    should_download_url = has_allowed_extension(
+                        url, ext_tuple
+                    ) and is_azure_blob_url(url)
 
                 if (
                     download
@@ -235,12 +261,11 @@ def process_content(
                             url, resource_folder, azure_client
                         )
 
-                        if is_zip_url(url):
+                        if is_archive:
                             with ZipFile(local_file) as zf:
-                                members = (
-                                    list_pdf_members(local_file)
-                                    if pdf_only
-                                    else list_all_members(local_file)
+                                # Only extract files with allowed extensions
+                                members = list_members_by_extension(
+                                    local_file, ext_tuple
                                 )
 
                                 if not members:
@@ -250,7 +275,7 @@ def process_content(
                                             "_id": _id,
                                             "url": url,
                                             "is_zip": True,
-                                            "file_ext": "zip",
+                                            "file_ext": get_url_extension(url) or "zip",
                                             "content_category": category,
                                             "duplicates": ",".join(duplicates)
                                             if duplicates
@@ -258,6 +283,8 @@ def process_content(
                                             "local_path": None,
                                         }
                                     )
+                                    # Delete archive after extraction
+                                    local_file.unlink()
                                     continue
 
                                 extract_dir = (
@@ -292,6 +319,9 @@ def process_content(
                                             "local_path": str(rel_path),
                                         }
                                     )
+
+                            # Delete archive after extraction
+                            local_file.unlink()
                         else:
                             try:
                                 rel_path = local_file.relative_to(output_dir)
@@ -300,16 +330,14 @@ def process_content(
                                     output_dir.resolve()
                                 )
 
-                            file_ext = (
-                                Path(urlparse(url).path).suffix.lower().lstrip(".")
-                            )
+                            file_ext = get_url_extension(url)
 
                             urls_data.append(
                                 {
                                     "_id": _id,
                                     "url": url,
                                     "is_zip": False,
-                                    "file_ext": file_ext or None,
+                                    "file_ext": file_ext,
                                     "content_category": category,
                                     "duplicates": ",".join(duplicates)
                                     if duplicates
@@ -320,14 +348,13 @@ def process_content(
 
                     except Exception as e:
                         typer.echo(f"    Failed to download {url}: {e}", err=True)
-                        file_ext = Path(urlparse(url).path).suffix.lower().lstrip(".")
+                        file_ext = get_url_extension(url)
                         urls_data.append(
                             {
                                 "_id": _id,
                                 "url": url,
-                                "is_zip": is_zip_url(url),
-                                "file_ext": file_ext
-                                or ("zip" if is_zip_url(url) else None),
+                                "is_zip": is_archive,
+                                "file_ext": file_ext,
                                 "content_category": category,
                                 "duplicates": ",".join(duplicates)
                                 if duplicates
@@ -336,13 +363,13 @@ def process_content(
                             }
                         )
                 else:
-                    file_ext = Path(urlparse(url).path).suffix.lower().lstrip(".")
+                    file_ext = get_url_extension(url)
                     urls_data.append(
                         {
                             "_id": _id,
                             "url": url,
-                            "is_zip": is_zip_url(url),
-                            "file_ext": file_ext or None,
+                            "is_zip": is_archive,
+                            "file_ext": file_ext,
                             "content_category": category,
                             "duplicates": ",".join(duplicates) if duplicates else None,
                             "local_path": None,
