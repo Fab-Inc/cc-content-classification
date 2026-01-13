@@ -32,9 +32,10 @@ $ uv sync
 
 ## CLI Overview
 
-The CLI provides two commands that can be chained together:
+The CLI provides three main commands:
 
 - **`process-content`**: Classify content and extract metadata from JSONL files
+- **`transfer`**: Generate STS manifests and upload extracted files to GCS
 - **`upload-gcs`**: Upload files to Google Cloud Storage
 
 **Inputs** (for `process-content`): a single JSONL file, or all JSONL files in a directory
@@ -67,12 +68,83 @@ $ cc-content-classification process-content data/databases/contents.jsonl \
   --categories "lesson plan" storybook textbook --threshold 93
 ```
 
-Download and extract resources from Azure Blob Storage:
+Download and extract archives from Azure Blob Storage (default behavior when AZURE_STORAGE_KEY is set):
 
 ```console
 $ export AZURE_STORAGE_KEY="<account key or SAS token>"
-$ cc-content-classification process-content --all --download
+$ cc-content-classification process-content --all
 ```
+
+Download ALL files (not just archives) from Azure:
+
+```console
+$ cc-content-classification process-content --all --download-all
+```
+
+### Transfer to Google Cloud Storage
+
+The `transfer` command provides a two-track approach for moving files to GCS:
+
+1. **Extracted files** (with `local_path` in the URLs parquet) → batch uploaded directly to GCS
+2. **Azure-only files** (no `local_path`) → generates STS manifest CSVs for Google Storage Transfer Service
+
+Generate STS manifests only (no upload):
+
+```console
+$ cc-content-classification transfer \
+    -b my-gcs-bucket \
+    -o data/processed \
+    --manifest-only \
+    data/processed/urls/*.parquet
+```
+
+Upload extracted files and generate manifests:
+
+```console
+$ cc-content-classification transfer \
+    -b my-gcs-bucket \
+    -o data/processed \
+    data/processed/urls/*.parquet
+```
+
+Filter by extension (default: pdf, docx, txt):
+
+```console
+$ cc-content-classification transfer \
+    -b my-gcs-bucket \
+    -o data/processed \
+    -e pdf -e jpg -e png \
+    --manifest-only \
+    data/processed/urls/*.parquet
+```
+
+#### Using STS Manifests with Google Cloud Storage Transfer Service
+
+After generating manifests, use the `gcloud` CLI to create transfer jobs. With account-level SAS tokens:
+
+```console
+# 1. Upload the manifest to GCS
+gcloud storage cp manifests/mydb_geeky-content_manifest.csv \
+    gs://my-bucket/manifests/mydb_geeky-content_manifest.csv
+
+# 2. Create the transfer job with SAS token
+gcloud transfer jobs create \
+    https://fabcontentcurationextsa.blob.core.windows.net/geeky-content \
+    gs://my-bucket/geeky-content \
+    --manifest=gs://my-bucket/manifests/mydb_geeky-content_manifest.csv \
+    --source-agent-pool=projects/my-project/locations/us-central1/agentPools/default \
+    --source-creds-file=azure-sas-creds.json
+```
+
+The `azure-sas-creds.json` file for account-level SAS tokens should contain:
+
+```json
+{
+  "sas_token": "?sv=2021-06-08&ss=b&srt=co&sp=rl&se=2025-01-01T00:00:00Z&st=..."
+}
+```
+
+See [Google Cloud Storage Transfer Service documentation](https://cloud.google.com/storage-transfer/docs/source-microsoft-azure) for more details on Azure authentication options.
 
 ### Upload to Google Cloud Storage
 
@@ -132,7 +204,31 @@ $ cc-content-classification \
 - `--output-dir`: Output directory (default: `data/processed`)
 - `--categories`: Categories to match (default: `"lesson plan" "storybook" "textbook"`)
 - `--threshold`: Fuzzy matching threshold 0–100 (default: 95)
-- `--download`: Download all resources from Azure; extracts ZIP contents automatically
+- `--download-all`: Download all filtered files (not just archives) from Azure
+- `--extensions`: File extensions to download/extract (default: `pdf docx txt`)
+- `--archive-extensions`: Archive extensions to unpack (default: `zip`)
+- `--no-unpack-archives`: Disable archive extraction
+
+### transfer
+
+**Positional:**
+
+- `parquet_files`: One or more `.urls.parquet` files to process
+
+**Required Options:**
+
+- `-b, --gcs-bucket`: Target GCS bucket name
+- `-o, --output-dir`: Base directory for resolving `local_path` values
+
+**Options:**
+
+- `-e, --ext`: File extensions to include (default: `pdf docx txt`)
+- `--gcs-project`: GCP project ID
+- `--gcs-prefix`: Prefix for uploaded files in GCS
+- `--manifest-only`: Only generate manifests, skip upload
+- `--manifest-dir`: Directory for manifest files (default: `./manifests`)
+- `--overwrite`: Overwrite existing files in GCS
+- `-w, --workers`: Number of parallel upload workers (default: 4)
 
 ### upload-gcs
 

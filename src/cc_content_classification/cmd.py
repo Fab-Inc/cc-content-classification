@@ -26,7 +26,6 @@ from cc_content_classification.content_processing import (
 from cc_content_classification.storage import get_bucket, get_gcs_client
 from cc_content_classification.transfer import (
     filter_urls_parquet,
-    generate_gcloud_commands,
     generate_sts_manifest,
     upload_from_parquet,
 )
@@ -574,10 +573,7 @@ def transfer(
         typer.echo(f"\nManifests generated in {manifest_dir}:")
         for container, path in all_manifests.items():
             typer.echo(f"  {container}: {path}")
-
-        typer.echo("\n--- gcloud Commands ---")
-        for cmd in generate_gcloud_commands(all_manifests, gcs_bucket):
-            typer.echo(cmd)
+        typer.echo("\nSee README for gcloud commands to create STS transfer jobs.")
 
 
 if __name__ == "__main__":
