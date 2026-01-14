@@ -88,34 +88,45 @@ The `transfer` command provides a two-track approach for moving files to GCS:
 1. **Extracted files** (with `local_path` in the URLs parquet) → batch uploaded directly to GCS
 2. **Azure-only files** (no `local_path`) → generates STS manifest CSVs for Google Storage Transfer Service
 
-Generate STS manifests only (no upload):
+Process all parquets in a directory (creates aggregated manifest per Azure container):
 
 ```console
 $ cc-content-classification transfer \
+    -d data/processed/urls \
     -b my-gcs-bucket \
     -o data/processed \
-    --manifest-only \
-    data/processed/urls/*.parquet
+    --manifest-only
 ```
 
-Upload extracted files and generate manifests:
+Process specific files:
 
 ```console
 $ cc-content-classification transfer \
+    data/processed/urls/db1.urls.parquet \
+    data/processed/urls/db2.urls.parquet \
     -b my-gcs-bucket \
     -o data/processed \
-    data/processed/urls/*.parquet
+    --manifest-only
 ```
 
 Filter by extension (default: pdf, docx, txt):
 
 ```console
 $ cc-content-classification transfer \
+    -d data/processed/urls \
     -b my-gcs-bucket \
     -o data/processed \
     -e pdf -e jpg -e png \
-    --manifest-only \
-    data/processed/urls/*.parquet
+    --manifest-only
+```
+
+Upload extracted files and generate manifests:
+
+```console
+$ cc-content-classification transfer \
+    -d data/processed/urls \
+    -b my-gcs-bucket \
+    -o data/processed
 ```
 
 #### Using STS Manifests with Google Cloud Storage Transfer Service
@@ -213,7 +224,7 @@ $ cc-content-classification \
 
 **Positional:**
 
-- `parquet_files`: One or more `.urls.parquet` files to process
+- `parquet_files`: One or more `.urls.parquet` files to process (optional if using `-d`)
 
 **Required Options:**
 
@@ -222,6 +233,7 @@ $ cc-content-classification \
 
 **Options:**
 
+- `-d, --parquet-dir`: Directory containing `.urls.parquet` files to process
 - `-e, --ext`: File extensions to include (default: `pdf docx txt`)
 - `--gcs-project`: GCP project ID
 - `--gcs-prefix`: Prefix for uploaded files in GCS
@@ -229,6 +241,8 @@ $ cc-content-classification \
 - `--manifest-dir`: Directory for manifest files (default: `./manifests`)
 - `--overwrite`: Overwrite existing files in GCS
 - `-w, --workers`: Number of parallel upload workers (default: 4)
+
+**Manifest aggregation:** When processing multiple parquets, URLs are aggregated and a single manifest is generated per Azure container (e.g., `aggregated_geeky-content_manifest.csv`).
 
 ### upload-gcs
 

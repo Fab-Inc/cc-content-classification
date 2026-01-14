@@ -435,19 +435,27 @@ def process_content(
 @app.command()
 def transfer(
     parquet_files: Annotated[
-        list[Path],
+        list[Path] | None,
         typer.Argument(help="One or more .urls.parquet files to process"),
-    ],
+    ] = None,
     gcs_bucket: Annotated[
         str,
         typer.Option("--gcs-bucket", "-b", help="Target GCS bucket name"),
-    ],
+    ] = ...,
     output_dir: Annotated[
         Path,
         typer.Option(
             "--output-dir", "-o", help="Base directory for resolving local_path"
         ),
-    ],
+    ] = ...,
+    parquet_dir: Annotated[
+        Path | None,
+        typer.Option(
+            "--parquet-dir",
+            "-d",
+            help="Directory containing .urls.parquet files to process",
+        ),
+    ] = None,
     extensions: Annotated[
         list[str],
         typer.Option("--ext", "-e", help="File extensions to include (without dots)"),
@@ -481,37 +489,51 @@ def transfer(
 
     Reads URLs parquet files and:
     1. Batch uploads local files (where local_path exists) to GCS
-    2. Generates STS manifest CSVs for Azure-only URLs
-    3. Prints gcloud commands for STS transfers
+    2. Generates STS manifest CSVs for Azure-only URLs (aggregated by container)
 
     Examples:
 
-        # Upload local files and generate manifests
+        # Process all parquets in a directory
         cc-content-classification transfer \\
-            data/processed/urls/*.parquet \\
-            --gcs-bucket my-bucket \\
-            --output-dir data/processed
-
-        # Generate manifests only (no upload)
-        cc-content-classification transfer \\
-            data/processed/urls/db.urls.parquet \\
-            --gcs-bucket my-bucket \\
-            --output-dir data/processed \\
+            -d data/processed/urls \\
+            -b my-bucket \\
+            -o data/processed \\
             --manifest-only
 
-        # Only transfer PDFs
+        # Process specific files
         cc-content-classification transfer \\
-            data/processed/urls/*.parquet \\
-            --gcs-bucket my-bucket \\
-            --output-dir data/processed \\
-            --ext pdf
+            data/processed/urls/db1.urls.parquet \\
+            data/processed/urls/db2.urls.parquet \\
+            -b my-bucket \\
+            -o data/processed
+
+        # Filter by extension
+        cc-content-classification transfer \\
+            -d data/processed/urls \\
+            -b my-bucket \\
+            -o data/processed \\
+            -e pdf -e jpg -e png \\
+            --manifest-only
     """
+    # Resolve input files
+    if parquet_dir:
+        files_to_process = list(parquet_dir.glob("*.urls.parquet"))
+        if not files_to_process:
+            typer.echo(f"No .urls.parquet files found in {parquet_dir}", err=True)
+            raise typer.Exit(code=1)
+    elif parquet_files:
+        files_to_process = parquet_files
+    else:
+        typer.echo("Error: Must specify parquet files or use --parquet-dir", err=True)
+        raise typer.Exit(code=1)
+
     ext_tuple = tuple(ext.lower().lstrip(".") for ext in extensions)
 
     all_uploaded: list[str] = []
     all_skipped: list[str] = []
     all_failed: list[tuple[str, str]] = []
-    all_manifests: dict[str, Path] = {}
+    # Aggregate azure_only DataFrames for combined manifest generation
+    all_azure_only: list[pd.DataFrame] = []
 
     # Initialize GCS client if uploading
     bucket = None
@@ -519,12 +541,14 @@ def transfer(
         gcs_client = get_gcs_client(project=gcs_project)
         bucket = get_bucket(gcs_client, gcs_bucket)
 
-    for parquet_file in parquet_files:
+    typer.echo(f"Processing {len(files_to_process)} parquet file(s)...")
+
+    for parquet_file in files_to_process:
         if not parquet_file.exists():
             typer.echo(f"Warning: {parquet_file} not found, skipping", err=True)
             continue
 
-        typer.echo(f"Processing {parquet_file.name}...")
+        typer.echo(f"  {parquet_file.name}")
         df = pd.read_parquet(parquet_file)
 
         local_files, azure_only = filter_urls_parquet(df, ext_tuple)
@@ -543,17 +567,24 @@ def transfer(
             all_skipped.extend(result["skipped"])
             all_failed.extend(result["failed"])
             typer.echo(
-                f"  Uploaded: {len(result['uploaded'])}, "
+                f"    Uploaded: {len(result['uploaded'])}, "
                 f"Skipped: {len(result['skipped'])}, "
                 f"Failed: {len(result['failed'])}"
             )
 
-        # Generate manifest for Azure-only URLs
+        # Collect azure_only URLs for aggregated manifest
         if not azure_only.empty:
-            base_name = parquet_file.stem.replace(".urls", "")
-            manifests = generate_sts_manifest(azure_only, manifest_dir, base_name)
-            all_manifests.update(manifests)
-            typer.echo(f"  Generated {len(manifests)} manifest(s)")
+            all_azure_only.append(azure_only)
+            typer.echo(f"    Azure URLs for manifest: {len(azure_only)}")
+
+    # Generate aggregated manifest (one per container, combining all databases)
+    all_manifests: dict[str, Path] = {}
+    if all_azure_only:
+        combined_azure = pd.concat(all_azure_only, ignore_index=True)
+        typer.echo(f"\nGenerating aggregated manifest ({len(combined_azure)} URLs)...")
+        all_manifests = generate_sts_manifest(
+            combined_azure, manifest_dir, "aggregated"
+        )
 
     # Summary
     typer.echo("\n--- Summary ---")
