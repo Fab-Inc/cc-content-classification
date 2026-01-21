@@ -26,20 +26,27 @@ def _extract_urls_from_value(value):
     """Extract URLs from a value that may be string, dict, or list.
 
     Args:
-        value: Can be a string URL, dict with "url" key, or list of such items
+        value: Can be a string URL, dict w/ "url"/"resourceUrl" key, list
 
     Returns:
         List of extracted URLs
     """
+    url_keys = ("url", "resourceUrl")
     urls = []
     if isinstance(value, str) and value:
         urls.append(value)
-    elif isinstance(value, dict) and "url" in value:
-        urls.append(value["url"])
+    elif isinstance(value, dict):
+        for key in url_keys:
+            if key in value:
+                urls.append(value[key])
+                break
     elif isinstance(value, list):
         for item in value:
-            if isinstance(item, dict) and "url" in item:
-                urls.append(item["url"])
+            if isinstance(item, dict):
+                for key in url_keys:
+                    if key in item:
+                        urls.append(item[key])
+                        break
     return urls
 
 
