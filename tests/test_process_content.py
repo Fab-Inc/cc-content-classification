@@ -39,9 +39,10 @@ def test_process_content_single_file(
     result = runner.invoke(
         app,
         [
-            str(sample_jsonl),
+            "process-content",
             "--output-dir",
             str(output_dir),
+            str(sample_jsonl),
         ],
     )
 
@@ -66,9 +67,10 @@ def test_process_content_classification(
     result = runner.invoke(
         app,
         [
-            str(sample_jsonl),
+            "process-content",
             "--output-dir",
             str(output_dir),
+            str(sample_jsonl),
         ],
     )
 
@@ -90,9 +92,10 @@ def test_metadata_parquet_structure(
     runner.invoke(
         app,
         [
-            str(sample_jsonl),
+            "process-content",
             "--output-dir",
             str(output_dir),
+            str(sample_jsonl),
         ],
     )
 
@@ -121,9 +124,10 @@ def test_urls_parquet_structure(runner: CliRunner, sample_jsonl: Path, tmp_path:
     runner.invoke(
         app,
         [
-            str(sample_jsonl),
+            "process-content",
             "--output-dir",
             str(output_dir),
+            str(sample_jsonl),
         ],
     )
 
@@ -134,7 +138,7 @@ def test_urls_parquet_structure(runner: CliRunner, sample_jsonl: Path, tmp_path:
     required_columns = [
         "_id",
         "url",
-        "is_zip",
+        "is_archive",
         "file_ext",
         "content_category",
         "duplicates",
@@ -149,7 +153,7 @@ def test_urls_parquet_structure(runner: CliRunner, sample_jsonl: Path, tmp_path:
     # Check specific URL properties
     zip_row = df[df["_id"] == "test005"]
     assert len(zip_row) > 0
-    assert zip_row["is_zip"].iloc[0]
+    assert zip_row["is_archive"].iloc[0]
     assert zip_row["file_ext"].iloc[0] == "zip"
     assert zip_row["content_category"].iloc[0] == "lesson plan"
 
@@ -167,13 +171,14 @@ def test_custom_categories_and_threshold(
     result = runner.invoke(
         app,
         [
-            str(sample_jsonl),
+            "process-content",
             "--output-dir",
             str(output_dir),
             "--categories",
             "lesson plan",
             "--threshold",
             "90",
+            str(sample_jsonl),
         ],
     )
 
@@ -202,6 +207,7 @@ def test_process_all_files(runner: CliRunner, tmp_path: Path):
     result = runner.invoke(
         app,
         [
+            "process-content",
             "--all",
             "--data-dir",
             str(data_dir),
@@ -230,6 +236,7 @@ def test_no_jsonl_files_error(runner: CliRunner, tmp_path: Path):
     result = runner.invoke(
         app,
         [
+            "process-content",
             "--all",
             "--data-dir",
             str(data_dir),
@@ -244,7 +251,7 @@ def test_no_jsonl_files_error(runner: CliRunner, tmp_path: Path):
 
 def test_missing_file_or_all_flag_error(runner: CliRunner):
     """Test error when neither file nor --all flag is provided."""
-    result = runner.invoke(app, [])
+    result = runner.invoke(app, ["process-content"])
 
     assert result.exit_code == 1
     assert "Must specify either a JSONL file or use --all flag" in result.stdout
@@ -259,9 +266,10 @@ def test_content_category_assignment(
     runner.invoke(
         app,
         [
-            str(sample_jsonl),
+            "process-content",
             "--output-dir",
             str(output_dir),
+            str(sample_jsonl),
         ],
     )
 
@@ -292,9 +300,10 @@ def test_multiple_urls_per_document(
     runner.invoke(
         app,
         [
-            str(sample_jsonl),
+            "process-content",
             "--output-dir",
             str(output_dir),
+            str(sample_jsonl),
         ],
     )
 

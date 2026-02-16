@@ -30,22 +30,24 @@ $ pipx install uv
 $ uv sync
 ```
 
-Or via pip:
-
-```console
-$ pip install -e .
-```
-
 ## CLI Overview
 
-- **Command**: `cc-content-classification process-content`
-- **Inputs**: a single JSONL file, or all JSONL files in a directory
-- **Outputs per input file**:
+The CLI provides three main commands:
+
+- **`process-content`**: Classify content and extract metadata from JSONL files
+- **`transfer`**: Generate STS manifests and upload extracted files to GCS
+- **`upload-gcs`**: Upload files to Google Cloud Storage
+
+**Inputs** (for `process-content`): a single JSONL file, or all JSONL files in a directory
+
+**Outputs per input file**:
   - `<stem>.metadata.parquet`
   - `<stem>.urls.parquet`
   - Optional extracted files under `output_dir/resources/<jsonl_stem>/<doc_id>/<zip_stem>/`
 
 ## Usage
+
+### Process Content
 
 Process a single file:
 
@@ -66,14 +68,141 @@ $ cc-content-classification process-content data/databases/contents.jsonl \
   --categories "lesson plan" storybook textbook --threshold 93
 ```
 
-Download and extract resources from Azure Blob Storage:
+Download and extract archives from Azure Blob Storage (default behavior when AZURE_STORAGE_KEY is set):
 
 ```console
 $ export AZURE_STORAGE_KEY="<account key or SAS token>"
-$ cc-content-classification process-content --all --download
+$ cc-content-classification process-content --all
 ```
 
+Download ALL files (not just archives) from Azure:
+
+```console
+$ cc-content-classification process-content --all --download-all
+```
+
+### Transfer to Google Cloud Storage
+
+The `transfer` command provides a two-track approach for moving files to GCS:
+
+1. **Extracted files** (with `local_path` in the URLs parquet) → batch uploaded directly to GCS
+2. **Azure-only files** (no `local_path`) → generates STS manifest CSVs for Google Storage Transfer Service
+
+Process all parquets in a directory (creates aggregated manifest per Azure container):
+
+```console
+$ cc-content-classification transfer \
+    -d data/processed/urls \
+    -b my-gcs-bucket \
+    -o data/processed \
+    --manifest-only
+```
+
+Process specific files:
+
+```console
+$ cc-content-classification transfer \
+    data/processed/urls/db1.urls.parquet \
+    data/processed/urls/db2.urls.parquet \
+    -b my-gcs-bucket \
+    -o data/processed \
+    --manifest-only
+```
+
+Filter by extension (default: pdf, docx, txt):
+
+```console
+$ cc-content-classification transfer \
+    -d data/processed/urls \
+    -b my-gcs-bucket \
+    -o data/processed \
+    -e pdf -e jpg -e png \
+    --manifest-only
+```
+
+Upload extracted files and generate manifests:
+
+```console
+$ cc-content-classification transfer \
+    -d data/processed/urls \
+    -b my-gcs-bucket \
+    -o data/processed
+```
+
+#### Using STS Manifests with Google Cloud Storage Transfer Service
+
+After generating manifests, use the `gcloud` CLI to create transfer jobs. With account-level SAS tokens:
+
+```console
+# 1. Upload the manifest to GCS
+gcloud storage cp manifests/mydb_geeky-content_manifest.csv \
+    gs://my-bucket/manifests/mydb_geeky-content_manifest.csv
+
+# 2. Create the transfer job with SAS token
+gcloud transfer jobs create \
+    https://fabcontentcurationextsa.blob.core.windows.net/geeky-content \
+    gs://my-bucket/geeky-content \
+    --manifest=gs://my-bucket/manifests/mydb_geeky-content_manifest.csv \
+    --source-agent-pool=projects/my-project/locations/us-central1/agentPools/default \
+    --source-creds-file=azure-sas-creds.json
+```
+
+The `azure-sas-creds.json` file for account-level SAS tokens should contain:
+
+```json
+{
+  "sas_token": "?sv=2021-06-08&ss=b&srt=co&sp=rl&se=2025-01-01T00:00:00Z&st=..."
+}
+```
+
+See [Google Cloud Storage Transfer Service documentation](https://cloud.google.com/storage-transfer/docs/source-microsoft-azure) for more details on Azure authentication options.
+
+### Upload to Google Cloud Storage
+
+Upload a directory to GCS:
+
+```console
+$ cc-content-classification upload-gcs \
+    --project my-gcp-project \
+    data/processed \
+    my-bucket
+```
+
+Upload with a prefix (folder path in bucket):
+
+```console
+$ cc-content-classification upload-gcs \
+    --project my-gcp-project \
+    --prefix processed/2024 \
+    data/processed \
+    my-bucket
+```
+
+Overwrite existing files:
+
+```console
+$ cc-content-classification upload-gcs \
+    --project my-gcp-project \
+    --overwrite \
+    data/processed \
+    my-bucket
+```
+
+### Chaining Commands
+
+Commands can be chained in a single invocation. Process content and then upload results to GCS:
+
+```console
+$ cc-content-classification \
+    process-content --output-dir data/processed --all \
+    upload-gcs --project my-gcp-project --prefix results data/processed my-bucket
+```
+
+**Note:** When chaining commands, options must come before arguments for each command.
+
 ## CLI Options
+
+### process-content
 
 **Positional:**
 
@@ -86,14 +215,62 @@ $ cc-content-classification process-content --all --download
 - `--output-dir`: Output directory (default: `data/processed`)
 - `--categories`: Categories to match (default: `"lesson plan" "storybook" "textbook"`)
 - `--threshold`: Fuzzy matching threshold 0–100 (default: 95)
-- `--download`: Download all resources from Azure; extracts ZIP contents automatically
+- `--download-all`: Download all filtered files (not just archives) from Azure
+- `--extensions`: File extensions to download/extract (default: `pdf docx txt`)
+- `--archive-extensions`: Archive extensions to unpack (default: `zip`)
+- `--no-unpack-archives`: Disable archive extraction
+
+### transfer
+
+**Positional:**
+
+- `parquet_files`: One or more `.urls.parquet` files to process (optional if using `-d`)
+
+**Required Options:**
+
+- `-b, --gcs-bucket`: Target GCS bucket name
+- `-o, --output-dir`: Base directory for resolving `local_path` values
+
+**Options:**
+
+- `-d, --parquet-dir`: Directory containing `.urls.parquet` files to process
+- `-e, --ext`: File extensions to include (default: `pdf docx txt`)
+- `--gcs-project`: GCP project ID
+- `--gcs-prefix`: Prefix for uploaded files in GCS
+- `--manifest-only`: Only generate manifests, skip upload
+- `--manifest-dir`: Directory for manifest files (default: `./manifests`)
+- `--overwrite`: Overwrite existing files in GCS
+- `-w, --workers`: Number of parallel upload workers (default: 4)
+
+**Manifest aggregation:** When processing multiple parquets, URLs are aggregated and a single manifest is generated per Azure container (e.g., `aggregated_geeky-content_manifest.csv`).
+
+### upload-gcs
+
+**Positional:**
+
+- `local_path`: Local directory or file to upload
+- `bucket`: GCS bucket name
+
+**Options:**
+
+- `--prefix`: Prefix (folder path) in the bucket (default: none)
+- `--overwrite`: Overwrite existing files in GCS (default: skip existing)
+- `--project`: GCP project ID (uses `GOOGLE_CLOUD_PROJECT` env var if not set)
 
 ## Environment Variables
 
-- **AZURE_STORAGE_KEY** (optional; required only when using `--download`):
+- **AZURE_STORAGE_KEY** (optional; for downloading resources):
   - Azure Storage account key or SAS token granting read access to:
     `https://fabcontentcurationextsa.blob.core.windows.net`
   - If not set, the CLI will skip downloads and still produce parquet outputs
+
+- **GOOGLE_CLOUD_PROJECT** (optional; for `upload-gcs`):
+  - GCP project ID for Google Cloud Storage uploads
+  - Can also be specified via `--project` option
+
+- **GOOGLE_APPLICATION_CREDENTIALS** (optional; for `upload-gcs`):
+  - Path to GCP service account JSON key file
+  - If not set, uses application default credentials (e.g., from `gcloud auth application-default login`)
 
 ## Expected Inputs
 
@@ -120,20 +297,19 @@ For each input JSONL file `<name>.jsonl`, the CLI writes to `--output-dir`:
 - **Columns**:
   - `_id`: Source document id
   - `url`: Original resource URL
-  - `is_zip`: True if the URL points to a ZIP
+  - `is_archive`: True if the URL points to an archive (e.g., ZIP)
   - `file_ext`: File extension (e.g., `pdf`, `png`, `zip`, `unknown`)
   - `content_category`: Assigned category for the document
   - `duplicates`: Comma-separated duplicate ids (if present)
-  - `local_path`: Relative path under `--output-dir` for downloaded files (if `--download` succeeded); otherwise null
+  - `local_path`: Relative path under `--output-dir` for downloaded files; null if not downloaded
 
-### Downloaded Files (when `--download` is used)
+### Downloaded Files
 
-If `--download` is used:
+By default (when `AZURE_STORAGE_KEY` is set), archives are downloaded and extracted automatically. Use `--download-all` to also download non-archive files.
 
-- All resources are downloaded to `--output-dir/resources/<jsonl_stem>/`
-- ZIP files are automatically extracted to `--output-dir/resources/<jsonl_stem>/<doc_id>/<zip_stem>/`
-- Non-ZIP files are stored as-is in `--output-dir/resources/<jsonl_stem>/`
-- Each downloaded file (or extracted ZIP member) produces a row in `<name>.urls.parquet` with `local_path` set to a path relative to `--output-dir`
+- Archives are downloaded and extracted to `--output-dir/resources/<jsonl_stem>/<doc_id>/<archive_stem>/`
+- Non-archive files (when using `--download-all`) are stored as-is in `--output-dir/resources/<jsonl_stem>/`
+- Each downloaded file (or extracted archive member) produces a row in `<name>.urls.parquet` with `local_path` set to a path relative to `--output-dir`
 
 ## Feature Details
 
@@ -145,14 +321,14 @@ If `--download` is used:
 ### Azure Blob Storage Integration
 
 - Targets `fabcontentcurationextsa` account endpoint (hard-coded)
-- Requires `AZURE_STORAGE_KEY` for authenticated access when using `--download`
+- Requires `AZURE_STORAGE_KEY` for authenticated access when downloading resources
 - Non-Azure or other hosts are not downloaded by this CLI
 
 ### Resource Download and ZIP Handling
 
-- When `--download` is specified, all resources (ZIP and non-ZIP) are downloaded from Azure Blob Storage
-- ZIP files are automatically extracted after download; every member is recorded with its own row in the URLs parquet
-- Non-ZIP files are stored as-is and recorded with a single row
+- By default, archives are downloaded and extracted from Azure Blob Storage; use `--download-all` to also download non-archive files
+- Archive files are automatically extracted after download; every member is recorded with its own row in the URLs parquet
+- Non-archive files (when using `--download-all`) are stored as-is and recorded with a single row
 - Unknown file extensions are labeled `unknown`
 - If download or extraction fails, the resource is still recorded with `local_path = null` so downstream steps can detect gaps
 
@@ -166,11 +342,11 @@ $ cc-content-classification process-content --all \
   --output-dir data/processed
 ```
 
-Restrict to a single file and enable downloads:
+Restrict to a single file and download all files (not just archives):
 
 ```console
 $ export AZURE_STORAGE_KEY="..."
-$ cc-content-classification process-content data/databases/contents.jsonl --download
+$ cc-content-classification process-content data/databases/contents.jsonl --download-all
 ```
 
 Tune classification to favor recall:
@@ -182,17 +358,15 @@ $ cc-content-classification process-content --all --threshold 90
 ## Notes and Limitations
 
 - The Azure endpoint is fixed to `fabcontentcurationextsa`; change requires code edits
-- Large ZIPs may consume disk space under `--output-dir/resources`; monitor storage if using `--download`
+- Large archives may consume disk space under `--output-dir/resources`; monitor storage when downloading
 - Outputs overwrite existing parquet files with the same names
 - If no JSONL files are found with `--all`, the command exits with code 1
 
 ## Open questions/next steps
 
-- Should unpacked zip files be saved somewhere on Azure?
-- Handle google cloud storage upload of meta-data and URL parquets?
-- Integrate into annotation workflow
 - Integrate mongodb parsing
 - Allow other options than mongodb to create JSONL
+- Include files other than pdf/doc/zip
 - Handle lesson plan splitting
 - (Potentially) Make data pipeline idempotent
 - (Potentially) Allow different content classification strategies

@@ -25,6 +25,8 @@ dependencies = [
     "pyarrow>=22.0.0",
     "fastparquet>=2024.11.0",
     "tldextract>=5.3.0",
+    "google-cloud-storage>=2.18.0",
+    "dotenv>=0.9.9",
 ]
 
 [project.urls]
