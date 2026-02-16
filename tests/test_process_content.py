@@ -138,7 +138,7 @@ def test_urls_parquet_structure(runner: CliRunner, sample_jsonl: Path, tmp_path:
     required_columns = [
         "_id",
         "url",
-        "is_zip",
+        "is_archive",
         "file_ext",
         "content_category",
         "duplicates",
@@ -153,7 +153,7 @@ def test_urls_parquet_structure(runner: CliRunner, sample_jsonl: Path, tmp_path:
     # Check specific URL properties
     zip_row = df[df["_id"] == "test005"]
     assert len(zip_row) > 0
-    assert zip_row["is_zip"].iloc[0]
+    assert zip_row["is_archive"].iloc[0]
     assert zip_row["file_ext"].iloc[0] == "zip"
     assert zip_row["content_category"].iloc[0] == "lesson plan"
 

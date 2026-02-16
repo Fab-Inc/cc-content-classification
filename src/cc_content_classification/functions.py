@@ -7,19 +7,24 @@ def _value_has_url(value) -> bool:
     """Check if a value contains a URL.
 
     Args:
-        value: Can be a string, dict with "url", or list of such items
+        value: Can be a string, dict with "url"/"resourceUrl", or list of such items
 
     Returns:
         True if value contains a URL
     """
+    url_keys = ("url", "resourceUrl")
     if isinstance(value, str) and value:
         return True
-    if isinstance(value, dict) and value.get("url"):
-        return True
+    if isinstance(value, dict):
+        for key in url_keys:
+            if value.get(key):
+                return True
     if isinstance(value, list):
         for item in value:
-            if isinstance(item, dict) and item.get("url"):
-                return True
+            if isinstance(item, dict):
+                for key in url_keys:
+                    if item.get(key):
+                        return True
     return False
 
 

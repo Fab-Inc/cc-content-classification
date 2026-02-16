@@ -10,6 +10,12 @@ from zipfile import ZipFile
 from cloudpathlib import AzureBlobClient, CloudPath
 from rapidfuzz.fuzz import partial_ratio
 
+# Default extensions to include (without dots)
+DEFAULT_EXTENSIONS: tuple[str, ...] = ("pdf", "docx", "txt")
+
+# Default archive extensions that can be unpacked (configurable)
+DEFAULT_ARCHIVE_EXTENSIONS: tuple[str, ...] = ("zip",)
+
 
 def clean_path(path: str) -> str:
     """Remove list indices like [0] from a path string."""
@@ -44,20 +50,27 @@ def _extract_urls_from_value(value):
     """Extract URLs from a value that may be string, dict, or list.
 
     Args:
-        value: Can be a string URL, dict with "url" key, or list of such items
+        value: Can be a string URL, dict w/ "url"/"resourceUrl" key, list
 
     Returns:
         List of extracted URLs
     """
+    url_keys = ("url", "resourceUrl")
     urls = []
     if isinstance(value, str) and value:
         urls.append(value)
-    elif isinstance(value, dict) and "url" in value:
-        urls.append(value["url"])
+    elif isinstance(value, dict):
+        for key in url_keys:
+            if key in value:
+                urls.append(value[key])
+                break
     elif isinstance(value, list):
         for item in value:
-            if isinstance(item, dict) and "url" in item:
-                urls.append(item["url"])
+            if isinstance(item, dict):
+                for key in url_keys:
+                    if key in item:
+                        urls.append(item[key])
+                        break
     return urls
 
 
@@ -134,33 +147,81 @@ def unpack_dict_and_match(
     return 0, None
 
 
-def is_zip_url(url: str) -> bool:
-    """Check if URL points to a ZIP file based on file extension.
+def get_url_extension(url: str) -> str | None:
+    """Extract lowercase file extension from URL (without dot).
+
+    Args:
+        url: Resource URL to extract extension from
+
+    Returns:
+        Lowercase extension without dot, or None if no extension found
+    """
+    path = urlparse(url).path.lower()
+    suffix = Path(path).suffix
+    return suffix.lstrip(".") if suffix else None
+
+
+def has_allowed_extension(url: str, extensions: tuple[str, ...]) -> bool:
+    """Check if URL has one of the allowed extensions.
+
+    Args:
+        url: Resource URL to check
+        extensions: Tuple of allowed extensions (without dots, lowercase)
+
+    Returns:
+        True if URL has one of the allowed extensions
+    """
+    ext = get_url_extension(url)
+    return ext is not None and ext in extensions
+
+
+def is_archive_url(
+    url: str,
+    archive_extensions: tuple[str, ...] = DEFAULT_ARCHIVE_EXTENSIONS,
+) -> bool:
+    """Check if URL points to an archive file.
+
+    Args:
+        url: Resource URL to check
+        archive_extensions: Tuple of archive extensions (default: ("zip",))
+
+    Returns:
+        True if URL points to an archive file
+    """
+    return has_allowed_extension(url, archive_extensions)
+
+
+def is_azure_blob_url(url: str) -> bool:
+    """Check if URL is an Azure Blob Storage URL.
 
     Args:
         url: Resource URL to check
 
     Returns:
-        True if URL path ends with .zip (case-insensitive)
+        True if URL is from Azure Blob Storage (.blob.core.windows.net)
     """
-    path = urlparse(url).path.lower()
-    return path.endswith(".zip")
+    return ".blob.core.windows.net/" in url
 
 
-def list_pdf_members(zip_path: Path) -> list[str]:
-    """List all PDF files in a ZIP archive.
+def list_members_by_extension(
+    zip_path: Path,
+    extensions: tuple[str, ...],
+) -> list[str]:
+    """List ZIP members that match the given extensions.
 
     Args:
         zip_path: Path to the ZIP file
+        extensions: Tuple of extensions to include (without dots, lowercase)
 
     Returns:
-        List of member paths that are PDF files (not directories)
+        List of member paths matching the extensions
     """
     with ZipFile(zip_path) as zf:
         return [
             m
             for m in zf.namelist()
-            if m.lower().endswith(".pdf") and not m.endswith("/")
+            if not m.endswith("/")  # Skip directories
+            and Path(m).suffix.lower().lstrip(".") in extensions
         ]
 
 

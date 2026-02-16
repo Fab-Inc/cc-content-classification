@@ -1,6 +1,7 @@
 """Object storage utilities for uploading files to cloud storage providers."""
 
 from collections.abc import Generator
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
 from typing import TypedDict
 
@@ -17,14 +18,24 @@ class UploadResult(TypedDict):
     failed: tuple[tuple[str, str], ...]
 
 
+class _UploadTask(TypedDict):
+    """Internal structure for tracking upload tasks."""
+
+    local_file: Path
+    blob_name: str
+    relative_path: str
+
+
 def iter_local_files(local_path: Path) -> Generator[Path, None, None]:
     """Iterate over all files in a directory recursively."""
     if local_path.is_file():
         yield local_path
-    else:
+    elif local_path.is_dir():
         for file_path in local_path.rglob("*"):
             if file_path.is_file():
                 yield file_path
+    else:
+        raise FileNotFoundError(f"Path does not exist: {local_path}")
 
 
 def get_gcs_client(project: str | None = None) -> storage.Client:
@@ -49,6 +60,23 @@ def blob_exists(bucket: Bucket, blob_name: str) -> bool:
     """Check if a blob exists in the bucket."""
     blob = bucket.blob(blob_name)
     return blob.exists()
+
+
+def list_existing_blobs(bucket: Bucket, prefix: str = "") -> set[str]:
+    """List all existing blob names in a bucket with a given prefix.
+
+    This is more efficient than individual blob_exists() calls when checking
+    multiple files, as it makes a single API call to list all blobs.
+
+    Args:
+        bucket: GCS bucket object
+        prefix: Optional prefix to filter blobs (e.g., "folder/subfolder/")
+
+    Returns:
+        Set of blob names that exist in the bucket with the given prefix
+    """
+    blobs = bucket.list_blobs(prefix=prefix if prefix else None)
+    return {blob.name for blob in blobs}
 
 
 def upload_file_to_gcs(
@@ -76,6 +104,27 @@ def upload_file_to_gcs(
     return True
 
 
+def _upload_worker(
+    bucket: Bucket,
+    task: _UploadTask,
+) -> tuple[str, str | None]:
+    """Worker function to upload a single file.
+
+    Args:
+        bucket: GCS bucket object
+        task: Upload task containing file paths
+
+    Returns:
+        Tuple of (relative_path, error_message or None if successful)
+    """
+    try:
+        blob = bucket.blob(task["blob_name"])
+        blob.upload_from_filename(str(task["local_file"]))
+        return (task["relative_path"], None)
+    except Exception as e:
+        return (task["relative_path"], str(e))
+
+
 def upload_directory_to_gcs(
     local_path: Path,
     bucket_name: str,
@@ -84,8 +133,11 @@ def upload_directory_to_gcs(
     project: str | None = None,
     client: storage.Client | None = None,
     show_progress: bool = False,
+    skip_extensions: tuple[str, ...] | None = None,
+    include_extensions: tuple[str, ...] | None = None,
+    max_workers: int = 1,
 ) -> UploadResult:
-    """Upload a directory or file to GCS.
+    """Upload a directory or file to GCS with optional concurrent uploads.
 
     Args:
         local_path: Path to local directory or file to upload
@@ -95,11 +147,15 @@ def upload_directory_to_gcs(
         project: GCP project ID (required if not set in environment)
         client: Optional GCS client (creates new one if not provided)
         show_progress: If True, display a progress bar
+        skip_extensions: File extensions to skip (e.g., (".zip", ".tar"))
+        include_extensions: If provided, only upload files with these extensions
+            (without dots, e.g., ("pdf", "docx"))
+        max_workers: Number of concurrent upload threads (default 1 for sequential)
 
     Returns:
         UploadResult with:
             - uploaded: tuple of successfully uploaded filenames
-            - skipped: tuple of skipped filenames (already exist)
+            - skipped: tuple of skipped filenames (already exist or filtered)
             - failed: tuple of (filename, error_message) for failed uploads
     """
     if client is None:
@@ -111,26 +167,83 @@ def upload_directory_to_gcs(
     skipped: list[str] = []
     failed: list[tuple[str, str]] = []
 
-    base_path = local_path if local_path.is_dir() else local_path.parent
+    base_path = (
+        local_path.resolve() if local_path.is_dir() else local_path.resolve().parent
+    )
 
     files = list(iter_local_files(local_path))
-    file_iter = tqdm(files, desc="Uploading", unit="file") if show_progress else files
 
-    for file_path in file_iter:
-        relative_path = file_path.relative_to(base_path)
+    # Build upload tasks and filter by extension
+    tasks: list[_UploadTask] = []
+    for file_path in files:
+        ext = file_path.suffix.lower().lstrip(".")
+
+        relative_path = file_path.resolve().relative_to(base_path)
+        relative_posix = relative_path.as_posix()
+
+        # Skip files with filtered extensions
+        if skip_extensions and file_path.suffix.lower() in skip_extensions:
+            skipped.append(relative_posix)
+            continue
+
+        # Skip if include list specified and extension not in it
+        if include_extensions and ext not in include_extensions:
+            skipped.append(relative_posix)
+            continue
+
         if prefix:
-            blob_name = f"{prefix.rstrip('/')}/{relative_path}"
+            blob_name = f"{prefix.rstrip('/')}/{relative_posix}"
         else:
-            blob_name = str(relative_path)
+            blob_name = relative_posix
 
-        try:
-            was_uploaded = upload_file_to_gcs(bucket, file_path, blob_name, overwrite)
-            if was_uploaded:
-                uploaded.append(str(relative_path))
+        tasks.append(
+            {
+                "local_file": file_path,
+                "blob_name": blob_name,
+                "relative_path": relative_posix,
+            }
+        )
+
+    # If not overwriting, batch-check which blobs exist to skip them
+    if not overwrite and tasks:
+        existing_blobs = list_existing_blobs(bucket, prefix)
+        tasks_to_upload = []
+        for task in tasks:
+            if task["blob_name"] in existing_blobs:
+                skipped.append(task["relative_path"])
             else:
-                skipped.append(str(relative_path))
-        except Exception as e:
-            failed.append((str(relative_path), str(e)))
+                tasks_to_upload.append(task)
+        tasks = tasks_to_upload
+
+    if not tasks:
+        return {
+            "uploaded": tuple(uploaded),
+            "skipped": tuple(skipped),
+            "failed": tuple(failed),
+        }
+
+    # Upload files concurrently
+    with ThreadPoolExecutor(max_workers=max_workers) as executor:
+        futures = {
+            executor.submit(_upload_worker, bucket, task): task for task in tasks
+        }
+
+        if show_progress:
+            futures_iter = tqdm(
+                as_completed(futures),
+                total=len(futures),
+                desc="Uploading",
+                unit="file",
+            )
+        else:
+            futures_iter = as_completed(futures)
+
+        for future in futures_iter:
+            relative_path, error = future.result()
+            if error is None:
+                uploaded.append(relative_path)
+            else:
+                failed.append((relative_path, error))
 
     return {
         "uploaded": tuple(uploaded),
