@@ -3,6 +3,8 @@
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
+import pytest
+
 from cc_content_classification.storage import (
     _upload_worker,
     blob_exists,
@@ -57,6 +59,13 @@ class TestIterLocalFiles:
         result = list(iter_local_files(tmp_path))
 
         assert result == []
+
+    def test_nonexistent_path_raises(self, tmp_path: Path):
+        """Test that a nonexistent path raises FileNotFoundError."""
+        nonexistent = tmp_path / "does_not_exist"
+
+        with pytest.raises(FileNotFoundError, match="Path does not exist"):
+            list(iter_local_files(nonexistent))
 
     def test_skips_directories(self, tmp_path: Path):
         """Test that directories themselves are not yielded."""

@@ -30,10 +30,12 @@ def iter_local_files(local_path: Path) -> Generator[Path, None, None]:
     """Iterate over all files in a directory recursively."""
     if local_path.is_file():
         yield local_path
-    else:
+    elif local_path.is_dir():
         for file_path in local_path.rglob("*"):
             if file_path.is_file():
                 yield file_path
+    else:
+        raise FileNotFoundError(f"Path does not exist: {local_path}")
 
 
 def get_gcs_client(project: str | None = None) -> storage.Client:
@@ -165,7 +167,9 @@ def upload_directory_to_gcs(
     skipped: list[str] = []
     failed: list[tuple[str, str]] = []
 
-    base_path = local_path if local_path.is_dir() else local_path.parent
+    base_path = (
+        local_path.resolve() if local_path.is_dir() else local_path.resolve().parent
+    )
 
     files = list(iter_local_files(local_path))
 
@@ -174,27 +178,29 @@ def upload_directory_to_gcs(
     for file_path in files:
         ext = file_path.suffix.lower().lstrip(".")
 
+        relative_path = file_path.resolve().relative_to(base_path)
+        relative_posix = relative_path.as_posix()
+
         # Skip files with filtered extensions
         if skip_extensions and file_path.suffix.lower() in skip_extensions:
-            skipped.append(str(file_path.relative_to(base_path)))
+            skipped.append(relative_posix)
             continue
 
         # Skip if include list specified and extension not in it
         if include_extensions and ext not in include_extensions:
-            skipped.append(str(file_path.relative_to(base_path)))
+            skipped.append(relative_posix)
             continue
 
-        relative_path = file_path.relative_to(base_path)
         if prefix:
-            blob_name = f"{prefix.rstrip('/')}/{relative_path}"
+            blob_name = f"{prefix.rstrip('/')}/{relative_posix}"
         else:
-            blob_name = str(relative_path)
+            blob_name = relative_posix
 
         tasks.append(
             {
                 "local_file": file_path,
                 "blob_name": blob_name,
-                "relative_path": str(relative_path),
+                "relative_path": relative_posix,
             }
         )
 
