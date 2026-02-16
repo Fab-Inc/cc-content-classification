@@ -30,7 +30,7 @@ for filepath in "${FILES[@]}"; do
 
     # Process content and download only PDFs (from all content, not just classified)
     uv run cc-content-classification \
-        process-content --output-dir "$OUTPUT_DIR" --download --pdf-only "$filepath"
+        process-content --output-dir "$OUTPUT_DIR" --download-all --extensions pdf "$filepath"
 
     # Upload metadata parquet to raw_cc_meta_data
     uv run cc-content-classification \
