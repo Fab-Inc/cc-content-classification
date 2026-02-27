@@ -23,6 +23,14 @@ from cc_content_classification.content_processing import (
     list_members_by_extension,
     process_jsonl_file,
 )
+from cc_content_classification.sftp_processing import (
+    SFTPAuthenticationError,
+    SFTPConfigurationError,
+    SFTPConnectionError,
+    get_sftp_config_from_env,
+    process_sftp_folder,
+    sftp_connection,
+)
 from cc_content_classification.storage import get_bucket, get_gcs_client
 from cc_content_classification.transfer import (
     filter_urls_parquet,
@@ -424,12 +432,141 @@ def process_content(
                     )
 
         urls_df = pd.DataFrame(urls_data)
-        # ensure duplicates is nullable string type
+        # Ensure consistent nullable string types for columns that may be all None
         if not urls_df.empty:
-            urls_df["duplicates"] = urls_df["duplicates"].astype("string")
+            for col in ["duplicates", "local_path", "file_ext", "content_category"]:
+                if col in urls_df.columns:
+                    urls_df[col] = urls_df[col].astype("string")
         urls_parquet = output_base.with_suffix(".urls.parquet")
         urls_df.to_parquet(urls_parquet, engine="pyarrow", index=False)
         typer.echo(f"  Saved URLs to {urls_parquet}")
+
+
+@app.command()
+def process_sftp(
+    root_folder: Annotated[
+        str,
+        typer.Argument(help="Root folder name on SFTP server to process"),
+    ],
+    output_dir: Annotated[
+        Path, typer.Option(help="Output directory for processed files")
+    ] = Path("data/processed"),
+    categories: Annotated[list[str], typer.Option(help="Categories to match")] = [
+        "lesson plan",
+        "storybook",
+        "textbook",
+    ],
+    threshold: Annotated[
+        int, typer.Option(help="Fuzzy matching threshold (0-100)")
+    ] = 95,
+    download: Annotated[
+        bool, typer.Option(help="Download files from SFTP server")
+    ] = False,
+    download_classified_only: Annotated[
+        bool,
+        typer.Option(help="Only download files that have a category classification"),
+    ] = True,
+    skip_existing: Annotated[
+        bool,
+        typer.Option(help="Skip downloading files that already exist locally"),
+    ] = False,
+    pdf_only: Annotated[
+        bool,
+        typer.Option(help="Only download PDF files"),
+    ] = False,
+) -> None:
+    """Process files on SFTP server for content classification.
+
+    Lists all files in the specified root folder on the SFTP server,
+    classifies them based on file and folder names using fuzzy matching,
+    and outputs two parquet files with metadata and URL information.
+
+    Authentication uses environment variables:
+    - SFTP_HOST: Server hostname
+    - SFTP_PORT: Port (default: 22)
+    - SFTP_USER: Username
+    - SFTP_PASSWORD or SFTP_KEY_PATH: Authentication method
+    """
+    try:
+        config = get_sftp_config_from_env()
+    except SFTPConfigurationError as e:
+        typer.echo(f"Configuration error: {e}", err=True)
+        raise typer.Exit(code=1)
+
+    output_dir.mkdir(parents=True, exist_ok=True)
+
+    typer.echo(f"Connecting to SFTP server {config['host']}...")
+    if download:
+        typer.echo(f"Download enabled (classified_only={download_classified_only})")
+
+    try:
+        with sftp_connection(config) as sftp:
+            typer.echo(f"Listing files in {root_folder}...")
+
+            def progress_cb(msg: str) -> None:
+                typer.echo(f"    {msg}")
+
+            metadata_records, url_records = process_sftp_folder(
+                sftp,
+                root_folder,
+                config["host"],
+                categories,
+                threshold,
+                download=download,
+                output_dir=output_dir if download else None,
+                download_classified_only=download_classified_only,
+                skip_existing=skip_existing,
+                pdf_only=pdf_only,
+                progress_callback=progress_cb if download else None,
+            )
+
+            typer.echo(f"  Found {len(metadata_records)} files")
+
+            category_counts: dict[str, int] = {"Unclassified": 0}
+            for cat in categories:
+                category_counts[cat] = 0
+
+            for record in metadata_records:
+                cat = record.get("content_category")
+                if cat:
+                    category_counts[cat] = category_counts.get(cat, 0) + 1
+                else:
+                    category_counts["Unclassified"] += 1
+
+            typer.echo(f"  Total files: {len(metadata_records)}")
+            typer.echo(f"  Unclassified: {category_counts['Unclassified']}")
+            for category in categories:
+                typer.echo(f"  {category}: {category_counts.get(category, 0)}")
+
+            folder_name = root_folder.rstrip("/").split("/")[-1]
+            output_base = output_dir / folder_name
+
+            metadata_df = pd.DataFrame(metadata_records)
+            # Ensure consistent nullable string types
+            if not metadata_df.empty:
+                for col in ["content_category", "matched_text"]:
+                    if col in metadata_df.columns:
+                        metadata_df[col] = metadata_df[col].astype("string")
+            metadata_parquet = output_base.with_suffix(".metadata.parquet")
+            metadata_df.to_parquet(metadata_parquet, engine="pyarrow", index=False)
+            typer.echo(f"  Saved metadata to {metadata_parquet}")
+
+            urls_df = pd.DataFrame(url_records)
+            # Ensure consistent nullable string types for columns that may be all None
+            if not urls_df.empty:
+                for col in ["duplicates", "local_path", "file_ext", "content_category"]:
+                    if col in urls_df.columns:
+                        urls_df[col] = urls_df[col].astype("string")
+            urls_parquet = output_base.with_suffix(".urls.parquet")
+            urls_df.to_parquet(urls_parquet, engine="pyarrow", index=False)
+            typer.echo(f"  Saved URLs to {urls_parquet}")
+
+    except SFTPAuthenticationError as e:
+        typer.echo(f"Authentication failed: {e}", err=True)
+        raise typer.Exit(code=1)
+    except SFTPConnectionError as e:
+        typer.echo(f"Connection failed: {e}", err=True)
+        raise typer.Exit(code=1)
 
 
 @app.command()

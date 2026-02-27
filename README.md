@@ -257,6 +257,19 @@ $ cc-content-classification \
 - `--overwrite`: Overwrite existing files in GCS (default: skip existing)
 - `--project`: GCP project ID (uses `GOOGLE_CLOUD_PROJECT` env var if not set)
 
+### upload-gcs
+
+**Positional:**
+
+- `local_path`: Local directory or file to upload
+- `bucket`: GCS bucket name
+
+**Options:**
+
+- `--prefix`: Prefix (folder path) in the bucket (default: none)
+- `--overwrite`: Overwrite existing files in GCS (default: skip existing)
+- `--project`: GCP project ID (uses `GOOGLE_CLOUD_PROJECT` env var if not set)
+
 ## Environment Variables
 
 - **AZURE_STORAGE_KEY** (optional; for downloading resources):
